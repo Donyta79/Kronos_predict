@@ -1,4 +1,17 @@
-# Python
+# ==============================================================================
+# Kronos Time-Series Forecasting Platform - .gitignore
+# ==============================================================================
+
+# 1. Environment & Secret Keys
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.cert
+*.crt
+
+# 2. Python Bytecode, Caches & Virtual Environments
 __pycache__/
 *.py[cod]
 *$py.class
@@ -20,57 +33,63 @@ wheels/
 .installed.cfg
 *.egg
 MANIFEST
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+.venv/
+venv/
+ENV/
+env/
+env.bak/
+venv.bak/
+.python-version
 
-# Jupyter Notebook
-.ipynb_checkpoints
-
-# PyCharm
-.idea/
-
-# VS Code
+# 3. IDE, Editor & OS Files
 .vscode/
-
-# macOS
+.idea/
+*.sublime-project
+*.sublime-workspace
+.ipynb_checkpoints
 .DS_Store
 .AppleDouble
 .LSOverride
-
-# Windows
 Thumbs.db
 ehthumbs.db
 Desktop.ini
-
-# Linux
 *~
 
-# Data files (large files)
-*.feather
-*.parquet
-*.h5
-*.hdf5
-
-# Model files (large files)
+# 4. AI Models, Weights & Checkpoints (Large Files)
+checkpoints/
 *.pth
 *.pt
 *.ckpt
 *.bin
+*.safetensors
+*.onnx
+*.h5
+*.hdf5
+huggingface_cache/
+.cache/
 
-# Logs
+# 5. Financial Market Candlestick Data & Walk-Forward Profiles
+data/*.csv
+data/*.parquet
+data/*.feather
+data/profiles/*.json
+!data/profiles/.gitkeep
+data/calibration/*.json
+!data/calibration/.gitkeep
+config/calibration/*.json
+!config/calibration/.gitkeep
+webui/prediction_results/*.json
+!webui/prediction_results/.gitkeep
+
+# 6. Logs & Temporary Files
 *.log
 logs/
-
-# Environment
-.env
-.venv
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
-
-# Temporary files
-*.tmp
-*.temp
 temp/
 tmp/
-.python-version
+*.tmp
+*.temp

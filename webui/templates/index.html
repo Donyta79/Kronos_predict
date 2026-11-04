@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="vi">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Kronos Financial Prediction Web UI</title>
+    <title>TimesFM 2.0 Financial Time-Series Forecasting (Google Research)</title>
     <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
     <style>
@@ -14,56 +14,72 @@
         }
 
         body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background: #0b0f19;
             min-height: 100vh;
-            color: #333;
+            width: 100vw;
+            margin: 0;
+            padding: 0;
+            overflow-x: hidden;
+            color: #1e293b;
         }
 
         .container {
-            max-width: 1400px;
-            margin: 0 auto;
-            padding: 20px;
+            width: 100vw;
+            min-height: 100vh;
+            margin: 0;
+            padding: 12px;
+            box-sizing: border-box;
+            max-width: none;
         }
 
         .header {
             text-align: center;
-            margin-bottom: 30px;
+            margin-bottom: 12px;
             color: white;
+            padding: 4px 10px;
         }
 
         .header h1 {
-            font-size: 2.5rem;
-            margin-bottom: 10px;
-            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+            font-size: 1.8rem;
+            margin-bottom: 4px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.4);
+            font-weight: 700;
         }
 
         .header p {
-            font-size: 1.1rem;
-            opacity: 0.9;
+            font-size: 0.95rem;
+            opacity: 0.85;
         }
 
         .main-content {
-            display: grid;
-            grid-template-columns: 1fr 2fr;
-            gap: 30px;
-            margin-bottom: 30px;
+            display: flex;
+            flex-direction: row;
+            gap: 16px;
+            align-items: flex-start;
+            width: 100%;
+            margin-bottom: 20px;
+            box-sizing: border-box;
         }
 
         .control-panel {
             background: white;
-            border-radius: 15px;
-            padding: 25px;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            border-radius: 12px;
+            padding: 20px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+            width: 340px;
+            min-width: 320px;
+            flex-shrink: 0;
+            box-sizing: border-box;
             height: fit-content;
         }
 
         .control-panel h2 {
-            color: #4a5568;
-            margin-bottom: 20px;
-            font-size: 1.5rem;
+            color: #1e293b;
+            margin-bottom: 16px;
+            font-size: 1.3rem;
             border-bottom: 2px solid #e2e8f0;
-            padding-bottom: 10px;
+            padding-bottom: 8px;
         }
 
         .form-group {
@@ -186,22 +202,235 @@
 
         .chart-container {
             background: white;
-            border-radius: 15px;
-            padding: 25px;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            border-radius: 12px;
+            padding: 20px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+            flex-grow: 1;
+            width: calc(100% - 360px);
+            min-width: 0;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            min-height: auto;
+            flex: 1;
         }
 
         .chart-container h2 {
-            color: #4a5568;
-            margin-bottom: 20px;
-            font-size: 1.5rem;
+            color: #1e293b;
+            margin-bottom: 12px;
+            font-size: 1.3rem;
             border-bottom: 2px solid #e2e8f0;
-            padding-bottom: 10px;
+            padding-bottom: 8px;
         }
 
         #chart {
             width: 100%;
-            height: 600px;
+            height: 680px;
+            min-height: 580px;
+        }
+
+        /* Panel Tabs */
+        .panel-tabs {
+            display: flex;
+            background: #f1f5f9;
+            border-radius: 8px;
+            padding: 4px;
+            margin-bottom: 16px;
+            gap: 4px;
+        }
+
+        .tab-btn {
+            flex: 1;
+            padding: 9px 8px;
+            border: none;
+            border-radius: 6px;
+            background: transparent;
+            font-size: 13px;
+            font-weight: 600;
+            color: #64748b;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            transition: all 0.2s ease;
+        }
+
+        .tab-btn:hover {
+            color: #1e293b;
+        }
+
+        .tab-btn.active {
+            background: white;
+            color: #2563eb;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+
+        .tab-content {
+            display: none;
+        }
+
+        .tab-content.active {
+            display: block;
+        }
+
+        /* Mode Toggle */
+        .mode-toggle-group {
+            background: #f8fafc;
+            border: 2px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 12px;
+            margin-bottom: 16px;
+        }
+
+        .mode-btn-group {
+            display: flex;
+            gap: 8px;
+        }
+
+        .mode-btn {
+            flex: 1;
+            padding: 10px 6px;
+            border: 2px solid #cbd5e1;
+            border-radius: 8px;
+            background: white;
+            font-size: 12px;
+            font-weight: 700;
+            color: #475569;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            text-align: center;
+        }
+
+        .mode-btn:hover {
+            border-color: #94a3b8;
+        }
+
+        .mode-btn.active.live {
+            border-color: #10b981;
+            background: #ecfdf5;
+            color: #065f46;
+            box-shadow: 0 2px 6px rgba(16, 185, 129, 0.2);
+        }
+
+        .mode-btn.active.backtest {
+            border-color: #3b82f6;
+            background: #eff6ff;
+            color: #1e40af;
+            box-shadow: 0 2px 6px rgba(59, 130, 246, 0.2);
+        }
+
+        /* Results & Table Styling */
+        .results-section {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 20px;
+            margin-top: 15px;
+        }
+
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 12px;
+            margin-bottom: 18px;
+        }
+
+        .kpi-card {
+            background: white;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 14px;
+            text-align: center;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+        }
+
+        .kpi-card .kpi-label {
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            color: #64748b;
+            margin-bottom: 6px;
+        }
+
+        .kpi-card .kpi-val {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: #1e293b;
+        }
+
+        .kpi-card .kpi-sub {
+            font-size: 11px;
+            color: #94a3b8;
+            margin-top: 4px;
+        }
+
+        .forecast-table-container {
+            width: 100%;
+            height: auto;
+            max-height: none !important;
+            overflow-x: auto;
+            margin-top: 10px;
+        }
+
+        .forecast-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+            background: white;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+        }
+
+        .forecast-table th {
+            background: #f1f5f9;
+            color: #334155;
+            padding: 10px 14px;
+            font-weight: 600;
+            text-align: center;
+            border-bottom: 2px solid #e2e8f0;
+        }
+
+        .forecast-table td {
+            padding: 10px 14px;
+            text-align: center;
+            border-bottom: 1px solid #f1f5f9;
+            color: #1e293b;
+        }
+
+        .forecast-table tr:hover {
+            background: #f8fafc;
+        }
+
+        .badge-bullish {
+            color: #059669;
+            background: #d1fae5;
+            padding: 3px 8px;
+            border-radius: 12px;
+            font-weight: 600;
+            font-size: 12px;
+        }
+
+        .badge-bearish {
+            color: #dc2626;
+            background: #fee2e2;
+            padding: 3px 8px;
+            border-radius: 12px;
+            font-weight: 600;
+            font-size: 12px;
+        }
+
+        @media (max-width: 1024px) {
+            .main-content {
+                flex-direction: column;
+            }
+            .control-panel {
+                width: 100%;
+            }
+            .chart-container {
+                width: 100%;
+            }
         }
 
         .data-info {
@@ -301,80 +530,6 @@
             margin-top: 5px;
         }
 
-        /* Comparison analysis styles */
-        .comparison-section {
-            background: #f7fafc;
-            border: 1px solid #e2e8f0;
-            border-radius: 8px;
-            padding: 20px;
-            margin-top: 20px;
-        }
-
-        .comparison-section h3 {
-            color: #4a5568;
-            margin-bottom: 15px;
-            font-size: 1.1rem;
-        }
-
-        .comparison-info {
-            background: white;
-            border: 1px solid #e2e8f0;
-            border-radius: 6px;
-            padding: 15px;
-            margin-bottom: 15px;
-        }
-
-        .comparison-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 15px;
-        }
-
-        .comparison-table th,
-        .comparison-table td {
-            border: 1px solid #e2e8f0;
-            padding: 8px;
-            text-align: center;
-            font-size: 12px;
-        }
-
-        .comparison-table th {
-            background: #f7fafc;
-            font-weight: 600;
-        }
-
-        .error-stats {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-            gap: 15px;
-            margin-top: 15px;
-        }
-
-        .error-stat {
-            background: white;
-            border: 1px solid #e2e8f0;
-            border-radius: 6px;
-            padding: 15px;
-            text-align: center;
-        }
-
-        .error-stat h4 {
-            color: #4a5568;
-            margin-bottom: 5px;
-            font-size: 0.9rem;
-        }
-
-        .error-stat .value {
-            font-size: 1.5rem;
-            font-weight: 600;
-            color: #667eea;
-        }
-
-        .error-stat .unit {
-            font-size: 0.8rem;
-            color: #718096;
-        }
-
         .loading {
             display: none;
             text-align: center;
@@ -441,192 +596,380 @@
 <body>
     <div class="container">
         <div class="header">
-            <h1>🚀 Kronos Financial Prediction Web UI</h1>
-            <p>AI-based financial K-line data prediction analysis platform</p>
+            <h1>🚀 TimesFM 2.0 Financial Time-Series Forecasting (Google Research)</h1>
+            <p>Google TimesFM 2.0 500M Foundation Model for financial time-series forecasting & MT5 Live Integration</p>
         </div>
 
         <div class="main-content">
             <div class="control-panel">
-                <h2>🎯 Control Panel</h2>
-
-                <!-- Model Selection -->
-                <div class="form-group">
-                    <label for="model-select">Select Model:</label>
-                    <select id="model-select">
-                        <option value="">Please load available models first</option>
-                    </select>
-                    <small class="form-text">Select the Kronos model to use</small>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 2px solid #e2e8f0; padding-bottom: 8px;">
+                    <h2 style="margin: 0; font-size: 1.25rem; color: #1e293b;">🎯 Control Panel</h2>
+                    <span id="mt5-connection-badge" style="font-size: 11px; padding: 3px 8px; border-radius: 12px; background: #c6f6d5; color: #22543d; font-weight: 600;">
+                        ● Checking...
+                    </span>
                 </div>
 
-                <!-- Device Selection -->
-                <div class="form-group">
-                    <label for="device-select">Select Device:</label>
-                    <select id="device-select">
-                        <option value="cpu">CPU</option>
-                        <option value="cuda">CUDA (NVIDIA GPU)</option>
-                        <option value="mps">MPS (Apple Silicon)</option>
-                    </select>
-                    <small class="form-text">Select the device to run the model on</small>
+                <!-- Navigation Tabs -->
+                <div class="panel-tabs">
+                    <button type="button" id="tab-btn-mt5" class="tab-btn active" onclick="switchPanelTab('mt5')">
+                        <span>⚡</span> Nạp MT5
+                    </button>
+                    <button type="button" id="tab-btn-params" class="tab-btn" onclick="switchPanelTab('params')">
+                        <span>🔮</span> Dự báo
+                    </button>
+                    <button type="button" id="tab-btn-calibrate" class="tab-btn" onclick="switchPanelTab('calibrate')">
+                        <span>🎯</span> Hiệu chỉnh
+                    </button>
                 </div>
 
-                <!-- Model Status -->
-                <div id="model-status" class="status info" style="display: none;">
-                    Model status information
-                </div>
+                <!-- Status Banner -->
+                <div id="model-status" class="status info" style="display: none; padding: 10px 12px; font-size: 12px; margin-bottom: 12px; border-radius: 6px;"></div>
 
-                <!-- Load Model Button -->
-                <button id="load-model-btn" class="btn btn-secondary">
-                    🔄 Load Model
-                </button>
-
-                <hr style="margin: 20px 0; border: 1px solid #e2e8f0;">
-
-                <!-- Data File Selection -->
-                <div class="form-group">
-                    <label for="data-file-select">Select Data File:</label>
-                    <select id="data-file-select">
-                        <option value="">Please load data file list first</option>
-                    </select>
-                    <small class="form-text">Select K-line data file from data directory</small>
-                </div>
-
-                <button id="load-data-btn" class="btn btn-secondary">
-                    📁 Load Data
-                </button>
-
-                <!-- Data Information Display -->
-                <div id="data-info" class="data-info" style="display: none;">
-                    <h3>📊 Data Information</h3>
-                    <p><strong>Rows:</strong> <span id="data-rows">-</span></p>
-                    <p><strong>Columns:</strong> <span id="data-cols">-</span></p>
-                    <p><strong>Time Range:</strong> <span id="data-time-range">-</span></p>
-                    <p><strong>Price Range:</strong> <span id="data-price-range">-</span></p>
-                    <p><strong>Time Frequency:</strong> <span id="data-timeframe">-</span></p>
-                    <p><strong>Prediction Columns:</strong> <span id="data-prediction-cols">-</span></p>
-                </div>
-
-                <hr style="margin: 20px 0; border: 1px solid #e2e8f0;">
-
-                <!-- Time Window Selector -->
-                <div class="time-window-container">
-                    <h3>⏰ Time Window Selection</h3>
-                    <div class="time-window-info">
-                        <span id="window-start">Start: --</span>
-                        <span id="window-end">End: --</span>
-                        <span id="window-size">Window Size: 400+120=520 data points</span>
-                    </div>
-                    
-                    <div class="time-window-slider">
-                        <div class="slider-track">
-                            <div class="slider-handle start-handle" id="start-handle"></div>
-                            <div class="slider-selection" id="slider-selection"></div>
-                            <div class="slider-handle end-handle" id="end-handle"></div>
+                <!-- TAB 1: MT5 DATA SYNC & LOCAL DATA -->
+                <div id="tab-content-mt5" class="tab-content active">
+                    <div id="mt5-explorer-widget" class="mt5-widget-container" style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px; margin-bottom: 15px;">
+                        <div style="font-size: 13px; font-weight: 700; color: #334155; margin-bottom: 10px; display: flex; align-items: center; gap: 6px;">
+                            <span>📈</span> Chọn Tài sản MT5
                         </div>
-                        <div class="slider-labels">
-                            <span id="min-label">Earliest</span>
-                            <span id="max-label">Latest</span>
+
+                        <!-- Category Dropdown -->
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label for="mt5-category-select" style="font-size: 12px; margin-bottom: 4px;">Danh mục tài sản:</label>
+                            <select id="mt5-category-select" style="padding: 8px 10px; font-size: 13px;">
+                                <option value="Metals">Metals (Gold, Silver)</option>
+                                <option value="Forex">Forex (Currencies)</option>
+                                <option value="Crypto">Crypto (BTC, ETH)</option>
+                                <option value="Indices">Indices (US30, NAS100)</option>
+                                <option value="Commodities">Commodities (Oil, Gas)</option>
+                                <option value="Stocks">Stocks (Equities)</option>
+                                <option value="All">All Categories</option>
+                            </select>
+                        </div>
+
+                        <!-- Search / Filter input for Symbols -->
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label for="mt5-symbol-search" style="font-size: 12px; margin-bottom: 4px;">Tìm kiếm mã (Symbol):</label>
+                            <input type="text" id="mt5-symbol-search" placeholder="Gõ để lọc (XAU, EUR, BTC)..." style="font-size: 13px; padding: 8px 10px;">
+                        </div>
+
+                        <!-- Symbol Select Dropdown -->
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label for="mt5-symbol-select" style="font-size: 12px; margin-bottom: 4px;">Chọn mã giao dịch:</label>
+                            <select id="mt5-symbol-select" style="padding: 8px 10px; font-size: 13px;">
+                                <option value="XAUUSD">Đang tải danh sách...</option>
+                            </select>
+                            <small id="mt5-symbol-detail" class="form-text" style="color: #64748b; font-size: 11px; margin-top: 3px;">
+                                Gold vs US Dollar
+                            </small>
+                        </div>
+
+                        <!-- Timeframe Dropdown -->
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label for="mt5-timeframe-select" style="font-size: 12px; margin-bottom: 4px;">Khung thời gian (TF):</label>
+                            <select id="mt5-timeframe-select" style="padding: 8px 10px; font-size: 13px;">
+                                <option value="M1">M1 (1 Phút)</option>
+                                <option value="M5">M5 (5 Phút)</option>
+                                <option value="M15">M15 (15 Phút)</option>
+                                <option value="M30">M30 (30 Phút)</option>
+                                <option value="H1" selected>H1 (1 Giờ)</option>
+                                <option value="H4">H4 (4 Giờ)</option>
+                                <option value="D1">D1 (1 Ngày)</option>
+                            </select>
+                        </div>
+
+                        <!-- Requested Candles Dropdown -->
+                        <div class="form-group" style="margin-bottom: 12px;">
+                            <label for="mt5-count-select" style="font-size: 12px; margin-bottom: 4px;">Số nến lịch sử:</label>
+                            <select id="mt5-count-select" style="padding: 8px 10px; font-size: 13px;">
+                                <option value="520">520 nến</option>
+                                <option value="1000">1,000 nến</option>
+                                <option value="2000" selected>2,000 nến (Mặc định)</option>
+                                <option value="5000">5,000 nến</option>
+                            </select>
+                        </div>
+
+                        <!-- Sync Action Button -->
+                        <button id="sync-mt5-btn" class="btn btn-warning" style="margin-bottom: 0; padding: 10px; font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 8px;">
+                            <span>🔄</span> Đồng bộ Nến Live MT5
+                        </button>
+                    </div>
+
+                    <!-- Local Data Files -->
+                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px;">
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label for="data-file-select" style="font-size: 12px; margin-bottom: 4px;">File dữ liệu đã lưu:</label>
+                            <select id="data-file-select" style="padding: 8px 10px; font-size: 13px;">
+                                <option value="">Vui lòng tải danh sách file</option>
+                            </select>
+                        </div>
+                        <button id="load-data-btn" class="btn btn-secondary" style="padding: 9px; font-size: 13px; margin-bottom: 0;">
+                            📁 Tải từ File Lưu
+                        </button>
+                    </div>
+
+                    <!-- Data Info Display -->
+                    <div id="data-info" class="data-info" style="display: none; margin-top: 12px; padding: 12px; font-size: 12px;">
+                        <h4 style="margin-bottom: 6px; font-size: 13px; color: #1e293b;">📊 Thông tin Dữ liệu</h4>
+                        <p style="margin-bottom: 3px;"><strong>Số nến:</strong> <span id="data-rows">-</span> (<span id="data-cols">-</span> cột)</p>
+                        <p style="margin-bottom: 3px;"><strong>Khung thời gian:</strong> <span id="data-timeframe">-</span></p>
+                        <p style="margin-bottom: 3px;"><strong>Thời gian:</strong> <span id="data-time-range">-</span></p>
+                        <p style="margin-bottom: 3px;"><strong>Dải giá:</strong> <span id="data-price-range">-</span></p>
+                        <span id="data-prediction-cols" style="display: none;"></span>
+                    </div>
+                </div>
+
+                <!-- TAB 2: MODEL PARAMETERS & PREDICTION -->
+                <div id="tab-content-params" class="tab-content">
+                    <!-- Forecast Mode Toggle -->
+                    <div class="mode-toggle-group">
+                        <label style="font-size: 12px; font-weight: 700; color: #1e293b; margin-bottom: 6px; display: block;">Chế độ dự báo:</label>
+                        <div class="mode-btn-group">
+                            <button type="button" id="mode-live-btn" class="mode-btn active live" onclick="setForecastMode('live')">
+                                🟢 Dự báo Tương lai (Live)
+                            </button>
+                            <button type="button" id="mode-backtest-btn" class="mode-btn" onclick="setForecastMode('backtest')">
+                                🔍 Đối chiếu (Backtest)
+                            </button>
+                        </div>
+                        <div id="mode-explanation" class="form-text" style="color: #047857; font-weight: 600; font-size: 11px; margin-top: 6px;">
+                            ✓ Lấy lookback nến đến thời điểm hiện tại và phóng chiếu vào tương lai.
                         </div>
                     </div>
-                    
-                    <small class="form-text">Drag slider to select time window position for 520 data points, green area represents fixed 400+120 data point range</small>
+
+                    <!-- Model Selection -->
+                    <div class="form-group" style="margin-bottom: 12px;">
+                        <label for="model-select" style="font-size: 12px; margin-bottom: 4px;">Mô hình TimesFM:</label>
+                        <select id="model-select" style="padding: 8px 10px; font-size: 13px;">
+                            <option value="timesfm-2.0-500m" selected>Google TimesFM 2.0 (500M - Khuyên dùng)</option>
+                            <option value="timesfm-1.0-200m">Google TimesFM 1.0 (200M - Legacy)</option>
+                        </select>
+                    </div>
+
+                    <!-- Lookback & Horizon -->
+                    <div style="display: flex; gap: 8px; margin-bottom: 12px;">
+                        <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                            <label for="lookback" style="font-size: 12px; margin-bottom: 4px;">Lookback:</label>
+                            <input type="number" id="lookback" value="1024" min="32" max="1024" step="1" style="padding: 8px 10px; font-size: 13px;">
+                        </div>
+                        <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                            <label for="pred-len" style="font-size: 12px; margin-bottom: 4px;">Số nến dự báo:</label>
+                            <input type="number" id="pred-len" value="10" min="5" max="128" step="1" style="padding: 8px 10px; font-size: 13px;">
+                        </div>
+                    </div>
+
+                    <!-- Auto-Calibration Quick Toggle -->
+                    <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 10px; margin-bottom: 12px;">
+                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12px; font-weight: 600; color: #166534; margin-bottom: 0;">
+                            <input type="checkbox" id="use-calibration-toggle" checked style="width: 15px; height: 15px; accent-color: #16a34a;">
+                            <span>🎯 Tự động kích hoạt Calibration cho Live Forecast</span>
+                        </label>
+                        <div id="calibration-active-badge" style="font-size: 11px; color: #15803d; margin-top: 4px; padding-left: 23px;">
+                            Đang kiểm tra profile...
+                        </div>
+                    </div>
+
+                    <!-- Time Window Selector (Only for Backtest mode) -->
+                    <div id="time-window-box" class="time-window-container" style="display: none; padding: 12px; margin-bottom: 12px;">
+                        <div style="font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 8px;">
+                            ⏰ Khung thời gian Đối chiếu (Backtest)
+                        </div>
+                        <div class="time-window-info" style="font-size: 11px; margin-bottom: 8px;">
+                            <span id="window-start">Start: --</span>
+                            <span id="window-end">End: --</span>
+                            <span id="window-size" style="display: none;"></span>
+                        </div>
+                        <div class="time-window-slider">
+                            <div class="slider-track">
+                                <div class="slider-handle start-handle" id="start-handle"></div>
+                                <div class="slider-selection" id="slider-selection"></div>
+                                <div class="slider-handle end-handle" id="end-handle"></div>
+                            </div>
+                            <div class="slider-labels" style="font-size: 10px;">
+                                <span id="min-label">Cũ nhất</span>
+                                <span id="max-label">Mới nhất</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Advanced parameters details / collapsible -->
+                    <details style="margin-bottom: 15px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px;">
+                        <summary style="font-size: 12px; font-weight: 600; color: #475569; cursor: pointer;">
+                            ⚙️ Tham số nâng cao (Sampling)
+                        </summary>
+                        <div style="margin-top: 10px;">
+                            <div class="form-group" style="margin-bottom: 8px;">
+                                <label for="temperature" style="font-size: 11px; margin-bottom: 2px;">Temperature: <span id="temperature-value">1.0</span></label>
+                                <input type="range" id="temperature" value="1.0" min="0.1" max="2.0" step="0.1">
+                            </div>
+                            <div class="form-group" style="margin-bottom: 8px;">
+                                <label for="top-p" style="font-size: 11px; margin-bottom: 2px;">Top-P: <span id="top-p-value">0.9</span></label>
+                                <input type="range" id="top-p" value="0.9" min="0.1" max="1.0" step="0.1">
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="sample-count" style="font-size: 11px; margin-bottom: 2px;">Sample Count:</label>
+                                <input type="number" id="sample-count" value="1" min="1" max="5" step="1" style="padding: 6px; font-size: 12px;">
+                            </div>
+                        </div>
+                    </details>
+
+                    <!-- Predict button -->
+                    <button id="predict-btn" class="btn btn-success" disabled style="padding: 12px; font-size: 15px; margin-bottom: 8px;">
+                        🔮 Bắt đầu Dự báo
+                    </button>
+
+                    <!-- Loading Status -->
+                    <div id="loading" class="loading" style="display: none;">
+                        <div class="spinner"></div>
+                        <p style="font-size: 13px; margin-top: 6px;">Đang suy luận TimesFM 2.0 (CPU)...</p>
+                    </div>
                 </div>
 
-                <!-- Prediction Parameters -->
-                <div class="form-group">
-                    <label for="lookback">Lookback Window Size:</label>
-                    <input type="number" id="lookback" value="400" readonly>
-                    <small class="form-text">Fixed at 400 data points</small>
-                </div>
+                <!-- TAB 3: WALK-FORWARD AUTO-CALIBRATION -->
+                <div id="tab-content-calibrate" class="tab-content" style="display: none;">
+                    <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px; margin-bottom: 12px;">
+                        <div style="font-size: 13px; font-weight: 700; color: #1e293b; margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between;">
+                            <span>🎯 Walk-Forward Calibration</span>
+                            <span id="cal-status-pill" style="font-size: 10px; padding: 2px 6px; border-radius: 10px; background: #e2e8f0; color: #475569; font-weight: 600;">Sẵn sàng</span>
+                        </div>
+                        <p style="font-size: 11px; color: #64748b; margin-bottom: 12px; line-height: 1.4;">
+                            Trượt cửa sổ qua lịch sử nến để đo sai số Thực tế vs Dự báo, tự động hiệu chỉnh độ lệch (Bias) và gia số dốc (k factor).
+                        </p>
 
-                <div class="form-group">
-                    <label for="pred-len">Prediction Length:</label>
-                    <input type="number" id="pred-len" value="120" readonly>
-                    <small class="form-text">Fixed at 120 data points</small>
-                </div>
+                        <!-- Symbol & TF -->
+                        <div style="display: flex; gap: 8px; margin-bottom: 10px;">
+                            <div class="form-group" style="flex: 1.2; margin-bottom: 0;">
+                                <label for="cal-symbol" style="font-size: 11px; margin-bottom: 3px;">Mã (Symbol):</label>
+                                <input type="text" id="cal-symbol" value="XAUUSD" style="font-weight: 700; text-transform: uppercase; padding: 6px 8px; font-size: 12px;">
+                            </div>
+                            <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                                <label for="cal-timeframe" style="font-size: 11px; margin-bottom: 3px;">Khung (TF):</label>
+                                <select id="cal-timeframe" style="padding: 6px 8px; font-size: 12px;">
+                                    <option value="M15">M15</option>
+                                    <option value="M30">M30</option>
+                                    <option value="H1" selected>H1</option>
+                                    <option value="H4">H4</option>
+                                    <option value="D1">D1</option>
+                                </select>
+                            </div>
+                        </div>
 
-                <!-- Prediction Quality Parameters -->
-                <div class="form-group">
-                    <label for="temperature">Prediction Temperature (T):</label>
-                    <input type="range" id="temperature" value="1.0" min="0.1" max="2.0" step="0.1">
-                    <span id="temperature-value">1.0</span>
-                    <small class="form-text">Controls prediction randomness, higher values make predictions more diverse, lower values make predictions more conservative</small>
-                </div>
+                        <!-- Lookback & Horizon -->
+                        <div style="display: flex; gap: 8px; margin-bottom: 10px;">
+                            <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                                <label for="cal-lookback" style="font-size: 11px; margin-bottom: 3px;">Lookback (nến):</label>
+                                <select id="cal-lookback" style="padding: 6px 8px; font-size: 12px;">
+                                    <option value="512">512 nến</option>
+                                    <option value="1024" selected>1024 nến</option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                                <label for="cal-horizon" style="font-size: 11px; margin-bottom: 3px;">Horizon (nến):</label>
+                                <input type="number" id="cal-horizon" value="10" min="5" max="50" style="padding: 6px 8px; font-size: 12px;">
+                            </div>
+                        </div>
 
-                <div class="form-group">
-                    <label for="top-p">Nucleus Sampling Parameter (top_p):</label>
-                    <input type="range" id="top-p" value="0.9" min="0.1" max="1.0" step="0.1">
-                    <span id="top-p-value">0.9</span>
-                    <small class="form-text">Controls prediction diversity, higher values consider broader probability distributions</small>
-                </div>
+                        <!-- Step size & Max windows -->
+                        <div style="display: flex; gap: 8px; margin-bottom: 12px;">
+                            <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                                <label for="cal-step-size" style="font-size: 11px; margin-bottom: 3px;">Bước trượt (Step):</label>
+                                <input type="number" id="cal-step-size" value="20" min="5" max="100" style="padding: 6px 8px; font-size: 12px;">
+                            </div>
+                            <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                                <label for="cal-max-windows" style="font-size: 11px; margin-bottom: 3px;">Cửa sổ tối đa:</label>
+                                <select id="cal-max-windows" style="padding: 6px 8px; font-size: 12px;">
+                                    <option value="20">20 đoạn (Nhanh)</option>
+                                    <option value="50" selected>50 đoạn (Chuẩn)</option>
+                                    <option value="100">100 đoạn (Sâu)</option>
+                                    <option value="0">Tất cả lịch sử</option>
+                                </select>
+                            </div>
+                        </div>
 
-                <div class="form-group">
-                    <label for="sample-count">Sample Count:</label>
-                    <input type="number" id="sample-count" value="1" min="1" max="5" step="1">
-                    <small class="form-text">Generate multiple prediction samples to improve quality (recommended 1-3)</small>
-                </div>
+                        <!-- Run Calibration Button -->
+                        <button id="btn-run-calibration" class="btn btn-warning" onclick="startWalkForwardCalibration()" style="padding: 10px; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 0;">
+                            <span>🚀</span> Bắt đầu Walk-Forward Calibration
+                        </button>
+                    </div>
 
-                <button id="predict-btn" class="btn btn-success" disabled>
-                    🔮 Start Prediction
-                </button>
+                    <!-- Progress Section -->
+                    <div id="calibration-progress-box" style="display: none; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 12px;">
+                        <div style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: #475569; margin-bottom: 6px;">
+                            <span id="calibration-progress-status">Đang xử lý...</span>
+                            <span id="calibration-progress-pct">0%</span>
+                        </div>
+                        <div style="background: #e2e8f0; border-radius: 4px; height: 8px; overflow: hidden; margin-bottom: 6px;">
+                            <div id="calibration-progress-fill" style="background: linear-gradient(90deg, #ea580c, #f59e0b); height: 100%; width: 0%; transition: width 0.3s ease;"></div>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; font-size: 10px; color: #64748b;">
+                            <span id="calibration-steps-text">Đoạn 0 / 0</span>
+                            <span id="calibration-eta-text">ETA: --</span>
+                        </div>
+                    </div>
 
-                <!-- Loading Status -->
-                <div id="loading" class="loading">
-                    <div class="spinner"></div>
-                    <p>Processing, please wait...</p>
+                    <!-- Calibration Profile Results Card -->
+                    <div id="calibration-result-card" style="display: none; background: #f0fdf4; border: 1px solid #86efac; border-radius: 10px; padding: 12px; font-size: 12px;">
+                        <div style="font-weight: 700; color: #166534; font-size: 13px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
+                            <span>✅ Profile Hiệu chỉnh Đã Lưu</span>
+                            <span id="cal-result-time" style="font-size: 10px; color: #15803d; font-weight: normal;"></span>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px;">
+                            <div style="background: #ffffff; padding: 8px; border-radius: 6px; border: 1px solid #dcfce7;">
+                                <div style="font-size: 10px; color: #64748b;">Đoán đúng hướng</div>
+                                <div id="cal-res-dir-acc" style="font-size: 14px; font-weight: 700; color: #15803d;">--%</div>
+                            </div>
+                            <div style="background: #ffffff; padding: 8px; border-radius: 6px; border: 1px solid #dcfce7;">
+                                <div style="font-size: 10px; color: #64748b;">Slope Gain (k)</div>
+                                <div id="cal-res-gain-k" style="font-size: 14px; font-weight: 700; color: #0284c7;">--x</div>
+                            </div>
+                            <div style="background: #ffffff; padding: 8px; border-radius: 6px; border: 1px solid #dcfce7;">
+                                <div style="font-size: 10px; color: #64748b;">Systematic Bias</div>
+                                <div id="cal-res-bias" style="font-size: 14px; font-weight: 700; color: #b45309;">--%</div>
+                            </div>
+                            <div style="background: #ffffff; padding: 8px; border-radius: 6px; border: 1px solid #dcfce7;">
+                                <div style="font-size: 10px; color: #64748b;">MAE / RMSE</div>
+                                <div id="cal-res-mae" style="font-size: 13px; font-weight: 700; color: #475569;">-- / --</div>
+                            </div>
+                        </div>
+                        <div id="cal-res-desc" style="font-size: 11px; color: #166534; line-height: 1.3;">
+                            <!-- Auto-generated summary text -->
+                        </div>
+                    </div>
                 </div>
             </div>
 
             <div class="chart-container">
-                <h2>📈 Prediction Results Chart</h2>
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <h2 style="margin: 0; font-size: 1.25rem;">📈 Biểu đồ Dự báo Chuỗi Thời Gian Pro</h2>
+                    <span id="chart-mode-badge" style="font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 12px; background: #ecfdf5; color: #065f46;">
+                        🟢 Chế độ Live Future Forecast
+                    </span>
+                </div>
                 <div id="chart"></div>
                 
-                <!-- Comparison Analysis -->
-                <div id="comparison-section" class="comparison-section" style="display: none;">
-                    <h3>📊 Prediction vs Actual Data Comparison</h3>
-                    <div id="comparison-info" class="comparison-info">
-                        <p><strong>Prediction Type:</strong> <span id="prediction-type">-</span></p>
-                        <p><strong>Comparison Data:</strong> <span id="comparison-data">-</span></p>
-                    </div>
-                    
-                    <div class="error-stats">
-                        <div class="error-stat">
-                            <h4>Mean Absolute Error</h4>
-                            <div class="value" id="mae">-</div>
-                            <div class="unit">Price Units</div>
-                        </div>
-                        <div class="error-stat">
-                            <h4>Root Mean Square Error</h4>
-                            <div class="value" id="rmse">-</div>
-                            <div class="unit">Price Units</div>
-                        </div>
-                        <div class="error-stat">
-                            <h4>Mean Absolute Percentage Error</h4>
-                            <div class="value" id="mape">-</div>
-                            <div class="unit">%</div>
+                <!-- Prediction Results Dashboard Section -->
+                <div id="results-section" class="results-section" style="display: none;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+                        <div>
+                            <h3 id="results-title" style="margin: 0; font-size: 1.15rem; color: #1e293b;">🔮 Bảng Dự Phóng Xu Hướng Tương Lai (Live Forecast)</h3>
+                            <p id="results-subtitle" style="margin: 3px 0 0; font-size: 12px; color: #64748b;">Dự phóng 10 nến tiếp theo</p>
                         </div>
                     </div>
-                    
-                    <div class="error-details">
-                        <h4>Detailed Comparison Data:</h4>
-                        <div style="max-height: 300px; overflow-y: auto;">
-                            <table class="comparison-table">
-                                <thead>
-                                    <tr>
-                                        <th>Time</th>
-                                        <th>Actual Open</th>
-                                        <th>Predicted Open</th>
-                                        <th>Actual High</th>
-                                        <th>Predicted High</th>
-                                        <th>Actual Low</th>
-                                        <th>Predicted Low</th>
-                                        <th>Actual Close</th>
-                                        <th>Predicted Close</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="comparison-tbody">
-                                </tbody>
-                            </table>
-                        </div>
+
+                    <!-- Summary KPI Cards -->
+                    <div class="kpi-grid" id="kpi-grid">
+                        <!-- Populated dynamically -->
+                    </div>
+
+                    <!-- Detailed Data Table -->
+                    <div class="forecast-table-container">
+                        <table class="forecast-table">
+                            <thead id="forecast-table-head">
+                                <!-- Populated dynamically -->
+                            </thead>
+                            <tbody id="forecast-table-body">
+                                <!-- Populated dynamically -->
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             </div>
@@ -639,6 +982,370 @@
         let currentDataInfo = null;
         let availableModels = [];
         let modelLoaded = false;
+        
+        // MT5 Explorer variables
+        let mt5Groups = {};
+        let currentSelectedSymbol = 'XAUUSD';
+
+        // Forecast Mode (Live vs Backtest)
+        let forecastMode = 'live';
+
+        // Safe DOM helper
+        function safeSetText(id, text) {
+            const el = document.getElementById(id);
+            if (el) el.textContent = text;
+        }
+
+        let calibrationPollingInterval = null;
+
+        function switchPanelTab(tabName) {
+            const tabs = ['mt5', 'params', 'calibrate'];
+            tabs.forEach(t => {
+                const btn = document.getElementById(`tab-btn-${t}`);
+                const content = document.getElementById(`tab-content-${t}`);
+                if (btn) {
+                    if (t === tabName) btn.classList.add('active');
+                    else btn.classList.remove('active');
+                }
+                if (content) {
+                    if (t === tabName) {
+                        content.classList.add('active');
+                        content.style.display = 'block';
+                    } else {
+                        content.classList.remove('active');
+                        content.style.display = 'none';
+                    }
+                }
+            });
+
+            const curSym = document.getElementById('mt5-symbol-select')?.value || currentSelectedSymbol || 'XAUUSD';
+            const curTf = document.getElementById('mt5-timeframe-select')?.value || 'H1';
+            
+            if (tabName === 'calibrate') {
+                const calSymEl = document.getElementById('cal-symbol');
+                const calTfEl = document.getElementById('cal-timeframe');
+                if (calSymEl && (!calSymEl.value || calSymEl.value === 'XAUUSD')) calSymEl.value = curSym;
+                if (calTfEl) calTfEl.value = curTf;
+                checkCalibrationProfile(calSymEl ? calSymEl.value : curSym, calTfEl ? calTfEl.value : curTf);
+            } else if (tabName === 'params') {
+                checkCalibrationProfile(curSym, curTf);
+            }
+        }
+
+        async function checkCalibrationProfile(symbol, timeframe) {
+            const sym = symbol || document.getElementById('mt5-symbol-select')?.value || currentSelectedSymbol || 'XAUUSD';
+            const tf = timeframe || document.getElementById('mt5-timeframe-select')?.value || 'H1';
+            const badge = document.getElementById('calibration-active-badge');
+            const pill = document.getElementById('cal-status-pill');
+            const resCard = document.getElementById('calibration-result-card');
+
+            try {
+                const res = await axios.get(`/api/calibrate/profile?symbol=${sym}&timeframe=${tf}`);
+                if (res.data.success && res.data.found && res.data.profile) {
+                    const prof = res.data.profile;
+                    const factors = prof.calibration_factors || {};
+                    const metrics = prof.metrics || {};
+                    const bias = factors.systematic_bias_pct ?? 0;
+                    const k = factors.slope_gain_k ?? 1.0;
+                    const dirAcc = metrics.directional_accuracy_pct ?? 0;
+
+                    if (badge) {
+                        badge.innerHTML = `✓ Profile sẵn sàng: <strong>${sym} (${tf})</strong> | Bias: <strong>${bias >= 0 ? '+' : ''}${bias}%</strong> | k: <strong>${k}x</strong> | Acc: <strong>${dirAcc}%</strong>`;
+                        badge.style.color = '#15803d';
+                    }
+                    if (pill) {
+                        pill.textContent = 'Đã có profile';
+                        pill.style.background = '#dcfce7';
+                        pill.style.color = '#166534';
+                    }
+                    if (resCard) {
+                        resCard.style.display = 'block';
+                        safeSetText('cal-res-dir-acc', `${dirAcc}%`);
+                        safeSetText('cal-res-gain-k', `${k}x`);
+                        safeSetText('cal-res-bias', `${bias >= 0 ? '+' : ''}${bias}%`);
+                        safeSetText('cal-res-mae', `${metrics.mae ?? '-'} / ${metrics.rmse ?? '-'}`);
+                        safeSetText('cal-result-time', prof.created_at ? new Date(prof.created_at).toLocaleDateString() : '');
+                        safeSetText('cal-res-desc', `Tự động bù trừ độ lệch hệ thống (${factors.bias_description || ''}) và co giãn biên độ với hệ số k=${k}x.`);
+                    }
+                } else {
+                    if (badge) {
+                        badge.innerHTML = `○ Chưa có profile calibration cho ${sym} (${tf}). Nhấn tab "Hiệu chỉnh" để tạo.`;
+                        badge.style.color = '#b45309';
+                    }
+                    if (pill) {
+                        pill.textContent = 'Chưa hiệu chỉnh';
+                        pill.style.background = '#fef3c7';
+                        pill.style.color = '#92400e';
+                    }
+                    if (resCard) {
+                        resCard.style.display = 'none';
+                    }
+                }
+            } catch (err) {
+                console.warn('Check calibration profile warning:', err);
+            }
+        }
+
+        async function startWalkForwardCalibration() {
+            const sym = document.getElementById('cal-symbol')?.value?.trim().toUpperCase() || 'XAUUSD';
+            const tf = document.getElementById('cal-timeframe')?.value || 'H1';
+            const lookback = parseInt(document.getElementById('cal-lookback')?.value) || 1024;
+            const horizon = parseInt(document.getElementById('cal-horizon')?.value) || 10;
+            const stepSize = parseInt(document.getElementById('cal-step-size')?.value) || 20;
+            const maxWin = parseInt(document.getElementById('cal-max-windows')?.value) || 0;
+
+            const btn = document.getElementById('btn-run-calibration');
+            const progressBox = document.getElementById('calibration-progress-box');
+            const resCard = document.getElementById('calibration-result-card');
+
+            if (btn) btn.disabled = true;
+            if (progressBox) progressBox.style.display = 'block';
+            if (resCard) resCard.style.display = 'none';
+
+            safeSetText('calibration-progress-status', `Đang chuẩn bị kiểm thử ${sym} (${tf})...`);
+            safeSetText('calibration-progress-pct', '0%');
+            const fill = document.getElementById('calibration-progress-fill');
+            if (fill) fill.style.width = '0%';
+
+            try {
+                const response = await axios.post('/api/calibrate/run', {
+                    symbol: sym,
+                    timeframe: tf,
+                    lookback: lookback,
+                    horizon: horizon,
+                    step_size: stepSize,
+                    max_windows: maxWin,
+                    file_path: currentDataFile,
+                    async: true
+                });
+
+                if (response.data.success) {
+                    showStatus('info', response.data.message);
+                    if (calibrationPollingInterval) clearInterval(calibrationPollingInterval);
+                    calibrationPollingInterval = setInterval(pollCalibrationStatus, 1000);
+                } else {
+                    showStatus('error', response.data.message || 'Không thể bắt đầu hiệu chỉnh');
+                    if (btn) btn.disabled = false;
+                }
+            } catch (err) {
+                console.error('Calibration start error:', err);
+                const msg = err.response?.data?.message || err.message || 'Lỗi kết nối';
+                showStatus('error', `Lỗi hiệu chỉnh: ${msg}`);
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        async function pollCalibrationStatus() {
+            try {
+                const res = await axios.get('/api/calibrate/status');
+                const data = res.data;
+
+                const fill = document.getElementById('calibration-progress-fill');
+                if (fill) fill.style.width = `${data.progress_pct || 0}%`;
+                safeSetText('calibration-progress-pct', `${Math.round(data.progress_pct || 0)}%`);
+                safeSetText('calibration-progress-status', data.message || 'Đang xử lý...');
+                safeSetText('calibration-steps-text', `Cửa sổ: ${data.current_step || 0} / ${data.total_steps || 0}`);
+                safeSetText('calibration-eta-text', data.eta_seconds > 0 ? `ETA: ${Math.round(data.eta_seconds)}s` : 'Hoàn tất');
+
+                if (!data.is_running) {
+                    if (calibrationPollingInterval) {
+                        clearInterval(calibrationPollingInterval);
+                        calibrationPollingInterval = null;
+                    }
+                    const btn = document.getElementById('btn-run-calibration');
+                    if (btn) btn.disabled = false;
+
+                    if (data.error) {
+                        showStatus('error', data.error);
+                    } else if (data.profile) {
+                        showStatus('success', '🎉 Walk-Forward Auto-Calibration hoàn tất!');
+                        const sym = document.getElementById('cal-symbol')?.value?.trim().toUpperCase() || 'XAUUSD';
+                        const tf = document.getElementById('cal-timeframe')?.value || 'H1';
+                        checkCalibrationProfile(sym, tf);
+                    }
+                }
+            } catch (err) {
+                console.warn('Polling error:', err);
+            }
+        }
+
+        function setForecastMode(mode) {
+            forecastMode = mode;
+            const liveBtn = document.getElementById('mode-live-btn');
+            const backtestBtn = document.getElementById('mode-backtest-btn');
+            const exp = document.getElementById('mode-explanation');
+            const timeBox = document.getElementById('time-window-box');
+            const badge = document.getElementById('chart-mode-badge');
+
+            if (mode === 'live') {
+                if (liveBtn) liveBtn.className = 'mode-btn active live';
+                if (backtestBtn) backtestBtn.className = 'mode-btn';
+                if (exp) {
+                    exp.textContent = '✓ Lấy lookback nến đến thời điểm hiện tại và phóng chiếu vào tương lai.';
+                    exp.style.color = '#047857';
+                }
+                if (timeBox) timeBox.style.display = 'none';
+                if (badge) {
+                    badge.textContent = '🟢 Chế độ Live Future Forecast';
+                    badge.style.background = '#ecfdf5';
+                    badge.style.color = '#065f46';
+                }
+            } else {
+                if (liveBtn) liveBtn.className = 'mode-btn';
+                if (backtestBtn) backtestBtn.className = 'mode-btn active backtest';
+                if (exp) {
+                    exp.textContent = '✓ Dùng thanh trượt bên dưới để chọn khoảng nến quá khứ và so sánh với giá thực tế.';
+                    exp.style.color = '#1e40af';
+                }
+                if (timeBox) timeBox.style.display = 'block';
+                if (badge) {
+                    badge.textContent = '🔍 Chế độ Đối chiếu (Backtest)';
+                    badge.style.background = '#eff6ff';
+                    badge.style.color = '#1e40af';
+                }
+            }
+        }
+
+        // Trading Chart Pro UX State & Dynamic Autoscale
+        let isAutoscalingY = false;
+        let autoscaleTimeout = null;
+
+        function renderTradingChart(chartData) {
+            const chartDiv = document.getElementById('chart');
+            if (!chartDiv || !chartData) return;
+
+            chartData.layout = chartData.layout || {};
+            chartData.layout.dragmode = 'pan';
+            chartData.layout.hovermode = 'x unified';
+            chartData.layout.height = 750;
+            chartData.layout.margin = chartData.layout.margin || { l: 60, r: 40, t: 50, b: 40 };
+
+            // Configure X Axis
+            chartData.layout.xaxis = chartData.layout.xaxis || {};
+            chartData.layout.xaxis.type = 'date';
+            chartData.layout.xaxis.showspikes = true;
+            chartData.layout.xaxis.spikemode = 'across';
+            chartData.layout.xaxis.spikesnap = 'cursor';
+            chartData.layout.xaxis.spikedash = 'dot';
+            chartData.layout.xaxis.spikethickness = 1;
+            chartData.layout.xaxis.spikecolor = '#64748b';
+            chartData.layout.xaxis.rangeslider = { visible: true, thickness: 0.07 };
+
+            // Configure Y Axis
+            chartData.layout.yaxis = chartData.layout.yaxis || {};
+            chartData.layout.yaxis.fixedrange = false;
+            chartData.layout.yaxis.showspikes = true;
+            chartData.layout.yaxis.spikemode = 'across';
+            chartData.layout.yaxis.spikesnap = 'cursor';
+            chartData.layout.yaxis.spikedash = 'dot';
+            chartData.layout.yaxis.spikethickness = 1;
+            chartData.layout.yaxis.spikecolor = '#64748b';
+
+            // If range is not explicitly defined or autorange is true, calculate default ~80 candle focus window
+            if (!chartData.layout.xaxis.range || chartData.layout.xaxis.autorange) {
+                let allX = [];
+                if (chartData.data && Array.isArray(chartData.data)) {
+                    chartData.data.forEach(trace => {
+                        if (trace.x && Array.isArray(trace.x)) {
+                            allX = allX.concat(trace.x);
+                        }
+                    });
+                }
+                const uniqueX = Array.from(new Set(allX)).sort();
+                if (uniqueX.length > 0) {
+                    const startIdx = Math.max(0, uniqueX.length - 80);
+                    chartData.layout.xaxis.range = [uniqueX[startIdx], uniqueX[uniqueX.length - 1]];
+                    chartData.layout.xaxis.autorange = false;
+                }
+            }
+
+            const config = {
+                scrollZoom: true,
+                responsive: true,
+                displayModeBar: true,
+                modeBarButtonsToRemove: ['lasso2d', 'select2d']
+            };
+
+            Plotly.newPlot('chart', chartData.data, chartData.layout, config).then(() => {
+                autoscaleYAxis();
+            });
+
+            // Clean up and register relayout handler for dynamic Y-axis autoscale
+            chartDiv.removeAllListeners && chartDiv.removeAllListeners('plotly_relayout');
+            chartDiv.on('plotly_relayout', onChartRelayout);
+        }
+
+        function onChartRelayout(eventData) {
+            if (isAutoscalingY || !eventData) return;
+            const keys = Object.keys(eventData);
+            const isXChange = keys.some(k => k.startsWith('xaxis.range') || k === 'xaxis.autorange');
+            if (isXChange) {
+                if (autoscaleTimeout) clearTimeout(autoscaleTimeout);
+                autoscaleTimeout = setTimeout(() => {
+                    autoscaleYAxis();
+                }, 50);
+            }
+        }
+
+        function autoscaleYAxis() {
+            const chartDiv = document.getElementById('chart');
+            if (!chartDiv || !chartDiv.layout || !chartDiv.layout.xaxis) return;
+            if (!chartDiv.data || chartDiv.data.length === 0) return;
+
+            let xRange = chartDiv.layout.xaxis.range;
+            if (!xRange || xRange.length < 2) return;
+
+            const xMin = new Date(xRange[0]).getTime();
+            const xMax = new Date(xRange[1]).getTime();
+            if (isNaN(xMin) || isNaN(xMax) || xMin >= xMax) return;
+
+            let minPrice = Infinity;
+            let maxPrice = -Infinity;
+
+            chartDiv.data.forEach(trace => {
+                if (!trace.x || !Array.isArray(trace.x)) return;
+
+                if (trace.type === 'candlestick') {
+                    const lows = trace.low;
+                    const highs = trace.high;
+                    for (let i = 0; i < trace.x.length; i++) {
+                        const t = new Date(trace.x[i]).getTime();
+                        if (t >= xMin && t <= xMax) {
+                            if (lows && lows[i] != null && !isNaN(lows[i])) {
+                                if (lows[i] < minPrice) minPrice = lows[i];
+                            }
+                            if (highs && highs[i] != null && !isNaN(highs[i])) {
+                                if (highs[i] > maxPrice) maxPrice = highs[i];
+                            }
+                        }
+                    }
+                } else if (trace.y && Array.isArray(trace.y)) {
+                    for (let i = 0; i < trace.x.length; i++) {
+                        const t = new Date(trace.x[i]).getTime();
+                        if (t >= xMin && t <= xMax) {
+                            const yVal = trace.y[i];
+                            if (yVal != null && !isNaN(yVal)) {
+                                if (yVal < minPrice) minPrice = yVal;
+                                if (yVal > maxPrice) maxPrice = yVal;
+                            }
+                        }
+                    }
+                }
+            });
+
+            if (minPrice !== Infinity && maxPrice !== -Infinity && maxPrice > minPrice) {
+                const padding = (maxPrice - minPrice) * 0.05;
+                isAutoscalingY = true;
+                Plotly.relayout('chart', {
+                    'yaxis.range': [minPrice - padding, maxPrice + padding],
+                    'yaxis.autorange': false
+                }).then(() => {
+                    isAutoscalingY = false;
+                }).catch(() => {
+                    isAutoscalingY = false;
+                });
+            }
+        }
 
         // Initialize after page loads
         document.addEventListener('DOMContentLoaded', function() {
@@ -652,6 +1359,12 @@
             // Load available models
             await loadAvailableModels();
             
+            // Check current model status
+            await updateModelStatus();
+            
+            // Load MT5 symbols
+            await loadMT5Symbols();
+            
             // Load data file list
             await loadDataFiles();
             
@@ -661,6 +1374,11 @@
             // Initialize time slider
             initializeTimeSlider();
             
+            // Check initial calibration profile
+            const initSym = document.getElementById('mt5-symbol-select')?.value || 'XAUUSD';
+            const initTf = document.getElementById('mt5-timeframe-select')?.value || 'H1';
+            checkCalibrationProfile(initSym, initTf);
+
             console.log('✅ Application initialization completed');
         }
 
@@ -685,12 +1403,19 @@
         // Populate model selection dropdown
         function populateModelSelect() {
             const modelSelect = document.getElementById('model-select');
-            modelSelect.innerHTML = '<option value="">Please select model</option>';
+            modelSelect.innerHTML = '';
             
-            Object.entries(availableModels).forEach(([key, model]) => {
+            const entries = Object.entries(availableModels);
+            if (entries.length === 0) {
+                modelSelect.innerHTML = '<option value="timesfm-2.0-500m" selected>Google TimesFM 2.0 (500M - Khuyên dùng)</option>';
+                return;
+            }
+            
+            entries.forEach(([key, model], idx) => {
                 const option = document.createElement('option');
                 option.value = key;
-                option.textContent = `${model.name} (${model.params}) - ${model.description}`;
+                option.textContent = model.name;
+                if (key === 'timesfm-2.0-500m' || idx === 0) option.selected = true;
                 modelSelect.appendChild(option);
             });
         }
@@ -739,7 +1464,11 @@
                 const status = response.data;
                 
                 if (status.loaded) {
+                    modelLoaded = true;
                     showStatus('success', `Model loaded: ${status.current_model.name} on ${status.current_model.device}`);
+                    if (currentDataFile) {
+                        document.getElementById('predict-btn').disabled = false;
+                    }
                 } else if (status.available) {
                     showStatus('info', 'Model available but not loaded');
                 } else {
@@ -796,9 +1525,18 @@
                     showDataInfo(response.data.data_info);
                     showStatus('success', response.data.message);
                     
+                    // Render candlestick chart preview
+                    if (response.data.chart) {
+                        const chartData = JSON.parse(response.data.chart);
+                        renderTradingChart(chartData);
+                        const resSec = document.getElementById('results-section');
+                        if (resSec) resSec.style.display = 'none';
+                    }
+                    
                     // Update prediction button status
-                    if (modelLoaded) {
-                        document.getElementById('predict-btn').disabled = false;
+                    const pBtn = document.getElementById('predict-btn');
+                    if (pBtn) {
+                        pBtn.disabled = false;
                     }
                     
                     console.log('✅ Data loaded successfully:', response.data.data_info);
@@ -814,18 +1552,272 @@
             }
         }
 
-        // Display data information
-        function showDataInfo(dataInfo) {
-            document.getElementById('data-info').style.display = 'block';
-            document.getElementById('data-rows').textContent = dataInfo.rows;
-            document.getElementById('data-cols').textContent = dataInfo.columns.length;
-            document.getElementById('data-time-range').textContent = `${dataInfo.start_date} to ${dataInfo.end_date}`;
-            document.getElementById('data-price-range').textContent = `${dataInfo.price_range.min.toFixed(4)} - ${dataInfo.price_range.max.toFixed(4)}`;
-            document.getElementById('data-timeframe').textContent = dataInfo.timeframe;
-            document.getElementById('data-prediction-cols').textContent = dataInfo.prediction_columns.join(', ');
+        // Load MT5 Symbols & Asset Categories
+        async function loadMT5Symbols() {
+            const badge = document.getElementById('mt5-connection-badge');
+            try {
+                const response = await axios.get('/api/mt5/symbols');
+                if (response.data.success) {
+                    mt5Groups = response.data.groups || {};
+                    const counts = response.data.category_counts || {};
+                    
+                    if (badge) {
+                        badge.textContent = '● Connected';
+                        badge.style.background = '#c6f6d5';
+                        badge.style.color = '#22543d';
+                    }
+                    
+                    // Populate Category Dropdown
+                    const catSelect = document.getElementById('mt5-category-select');
+                    if (catSelect) {
+                        catSelect.innerHTML = '';
+                        const groupOrder = ['Metals', 'Forex', 'Crypto', 'Indices', 'Commodities', 'Stocks', 'Bonds'];
+                        
+                        groupOrder.forEach(grp => {
+                            if (mt5Groups[grp]) {
+                                const opt = document.createElement('option');
+                                opt.value = grp;
+                                const count = counts[grp] || (mt5Groups[grp] ? mt5Groups[grp].length : 0);
+                                opt.textContent = `${grp} (${count})`;
+                                if (grp === 'Metals') opt.selected = true;
+                                catSelect.appendChild(opt);
+                            }
+                        });
+                        
+                        // Add "All" option
+                        const optAll = document.createElement('option');
+                        optAll.value = 'All';
+                        optAll.textContent = 'All Categories';
+                        catSelect.appendChild(optAll);
+                    }
+                    
+                    // Render symbols for default category
+                    renderMT5Symbols();
+                } else {
+                    if (badge) {
+                        badge.textContent = '○ Offline';
+                        badge.style.background = '#fed7d7';
+                        badge.style.color = '#742a2a';
+                    }
+                }
+            } catch (err) {
+                console.warn('⚠️ MT5 symbols not available:', err);
+                if (badge) {
+                    badge.textContent = '○ Disconnected';
+                    badge.style.background = '#fed7d7';
+                    badge.style.color = '#742a2a';
+                }
+            }
+        }
+
+        // Render MT5 Symbol Dropdown based on Category & Search Filter
+        function renderMT5Symbols() {
+            const catSelect = document.getElementById('mt5-category-select');
+            const searchInput = document.getElementById('mt5-symbol-search');
+            const symSelect = document.getElementById('mt5-symbol-select');
+            if (!symSelect) return;
             
-            // Initialize time window slider
-            initializeTimeWindowSlider(dataInfo);
+            const selectedCat = catSelect ? catSelect.value : 'Metals';
+            const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
+            
+            let symbols = [];
+            if (selectedCat === 'All') {
+                Object.values(mt5Groups).forEach(list => {
+                    symbols = symbols.concat(list);
+                });
+            } else if (mt5Groups[selectedCat]) {
+                symbols = mt5Groups[selectedCat];
+            }
+            
+            if (query) {
+                symbols = symbols.filter(s => s.name.toLowerCase().includes(query) || (s.description && s.description.toLowerCase().includes(query)));
+            }
+            
+            symSelect.innerHTML = '';
+            if (symbols.length === 0) {
+                const opt = document.createElement('option');
+                opt.value = '';
+                opt.textContent = 'No matching symbols found';
+                symSelect.appendChild(opt);
+                updateMT5SymbolDetail();
+                return;
+            }
+            
+            // Limit render to 300 to keep UI responsive
+            const displaySymbols = symbols.slice(0, 300);
+            
+            let hasSelection = false;
+            displaySymbols.forEach(s => {
+                const opt = document.createElement('option');
+                opt.value = s.name;
+                opt.textContent = `${s.name} - ${s.description || s.name}`;
+                if (s.name.toUpperCase() === currentSelectedSymbol.toUpperCase()) {
+                    opt.selected = true;
+                    hasSelection = true;
+                }
+                symSelect.appendChild(opt);
+            });
+            
+            if (!hasSelection && displaySymbols.length > 0) {
+                symSelect.selectedIndex = 0;
+                currentSelectedSymbol = displaySymbols[0].name;
+            }
+            
+            updateMT5SymbolDetail();
+        }
+
+        // Update Symbol Detail label
+        function updateMT5SymbolDetail() {
+            const symSelect = document.getElementById('mt5-symbol-select');
+            const detailLabel = document.getElementById('mt5-symbol-detail');
+            if (!symSelect || !detailLabel) return;
+            
+            const symName = symSelect.value;
+            if (!symName) {
+                detailLabel.textContent = 'No symbol selected';
+                return;
+            }
+            
+            currentSelectedSymbol = symName;
+            
+            // Search in mt5Groups for metadata
+            let foundSym = null;
+            for (const grp of Object.values(mt5Groups)) {
+                foundSym = grp.find(s => s.name === symName);
+                if (foundSym) break;
+            }
+            
+            if (foundSym) {
+                detailLabel.textContent = `${foundSym.description || foundSym.name} | Spread: ${foundSym.spread} pts | Digits: ${foundSym.digits}`;
+            } else {
+                detailLabel.textContent = symName;
+            }
+
+            // Sync with calibration tab and verify profile
+            const calSymEl = document.getElementById('cal-symbol');
+            if (calSymEl) calSymEl.value = symName;
+            const tf = document.getElementById('mt5-timeframe-select')?.value || 'H1';
+            checkCalibrationProfile(symName, tf);
+        }
+
+        // Sync MT5 Data handler (fetch live candles)
+        async function syncMT5Data() {
+            const symSelect = document.getElementById('mt5-symbol-select');
+            const tfSelect = document.getElementById('mt5-timeframe-select');
+            const countSelect = document.getElementById('mt5-count-select');
+            const syncBtn = document.getElementById('sync-mt5-btn');
+            
+            let symbol = symSelect ? symSelect.value : 'XAUUSD';
+            if (!symbol) {
+                const searchInput = document.getElementById('mt5-symbol-search');
+                symbol = searchInput ? searchInput.value.trim().toUpperCase() : 'XAUUSD';
+            }
+            
+            const timeframe = tfSelect ? tfSelect.value : 'H1';
+            const count = countSelect ? (parseInt(countSelect.value) || 2000) : 2000;
+            
+            try {
+                showLoading(true);
+                if (syncBtn) syncBtn.disabled = true;
+                showStatus('info', `Connecting to MT5 and syncing live ${symbol} (${timeframe}, requested ${count} candles)...`);
+                
+                const response = await axios.post('/api/mt5/fetch_candles', {
+                    symbol: symbol,
+                    timeframe: timeframe,
+                    count: count
+                });
+                
+                if (response.data.success) {
+                    if (response.data.warning) {
+                        showStatus('warning', `⚠️ ${response.data.warning}`);
+                    } else {
+                        showStatus('success', response.data.message);
+                    }
+                    
+                    // Reload data file list so the new CSV shows up in dropdown
+                    await loadDataFiles();
+                    
+                    // Select new file in dropdown
+                    const dataFileSelect = document.getElementById('data-file-select');
+                    if (dataFileSelect && response.data.file_path) {
+                        dataFileSelect.value = response.data.file_path;
+                    }
+                    
+                    currentDataFile = response.data.file_path;
+                    currentDataInfo = response.data.data_info;
+                    
+                    // Display data info and automatically slide time window to latest candles
+                    showDataInfo(response.data.data_info, true);
+                    
+                    // Trigger candlestick chart update
+                    if (response.data.chart) {
+                        const chartData = JSON.parse(response.data.chart);
+                        renderTradingChart(chartData);
+                        const resSec = document.getElementById('results-section');
+                        if (resSec) resSec.style.display = 'none';
+                    }
+                    
+                    // Enable prediction button
+                    const pBtn = document.getElementById('predict-btn');
+                    if (pBtn) {
+                        pBtn.disabled = false;
+                    }
+
+                    // Automatically switch to Model & Forecast parameters tab
+                    switchPanelTab('params');
+                    
+                    console.log('✅ MT5 sync successful:', response.data);
+                } else {
+                    showStatus('error', response.data.error || 'Failed to sync MT5 data');
+                }
+            } catch (error) {
+                console.error('❌ MT5 sync error:', error);
+                const errMsg = error.response?.data?.error || error.message || 'Unknown error';
+                showStatus('error', `MT5 Sync Error: ${errMsg}`);
+            } finally {
+                showLoading(false);
+                if (syncBtn) syncBtn.disabled = false;
+            }
+        }
+
+        // Backward compatibility alias
+        const fetchMT5Data = syncMT5Data;
+
+        // Display data information
+        function showDataInfo(dataInfo, toLatest = false) {
+            const dataInfoDiv = document.getElementById('data-info');
+            if (dataInfoDiv) dataInfoDiv.style.display = 'block';
+
+            if (!dataInfo) return;
+
+            safeSetText('data-rows', dataInfo.rows != null ? dataInfo.rows : '-');
+            safeSetText('data-cols', (dataInfo.columns && dataInfo.columns.length) ? dataInfo.columns.length : '-');
+            safeSetText('data-timeframe', dataInfo.timeframe || '-');
+            
+            const start = dataInfo.start_date || '';
+            const end = dataInfo.end_date || '';
+            safeSetText('data-time-range', (start && end) ? `${start} to ${end}` : '-');
+
+            if (dataInfo.price_range) {
+                const pMin = (typeof dataInfo.price_range.min === 'number') ? dataInfo.price_range.min.toFixed(4) : (dataInfo.price_range.min || '-');
+                const pMax = (typeof dataInfo.price_range.max === 'number') ? dataInfo.price_range.max.toFixed(4) : (dataInfo.price_range.max || '-');
+                safeSetText('data-price-range', `${pMin} - ${pMax}`);
+            } else {
+                safeSetText('data-price-range', '-');
+            }
+
+            if (dataInfo.prediction_columns && Array.isArray(dataInfo.prediction_columns)) {
+                safeSetText('data-prediction-cols', dataInfo.prediction_columns.join(', '));
+            } else {
+                safeSetText('data-prediction-cols', '-');
+            }
+            
+            // Initialize time window slider (optionally positioned at the latest window)
+            try {
+                initializeTimeWindowSlider(dataInfo, toLatest);
+            } catch (err) {
+                console.warn('initializeTimeWindowSlider warning:', err);
+            }
         }
 
                     // Time window slider related variables
@@ -907,23 +1899,27 @@
         function updateStartHandle(percentage) {
             const startHandle = document.getElementById('start-handle');
             const selection = document.getElementById('slider-selection');
+            const endHandle = document.getElementById('end-handle');
+            if (!startHandle || !selection || !endHandle) return;
             
-            // Fixed window size of 520 data points
-            const windowSize = 520;
-            const totalRows = sliderData ? sliderData.totalRows : 1000;
-            const windowPercentage = windowSize / totalRows;
+            const lookbackEl = document.getElementById('lookback');
+            const predLenEl = document.getElementById('pred-len');
+            const lookback = lookbackEl ? (parseInt(lookbackEl.value) || 1024) : 1024;
+            const predLen = predLenEl ? (parseInt(predLenEl.value) || 10) : 10;
+            const windowSize = lookback + predLen;
+            const totalRows = sliderData ? sliderData.totalRows : 1500;
+            const windowPercentage = Math.min(1, windowSize / totalRows);
             
             // Ensure start handle doesn't cause window to exceed data range
             if (percentage + windowPercentage > 1) {
-                percentage = 1 - windowPercentage;
+                percentage = Math.max(0, 1 - windowPercentage);
             }
             
             startHandle.style.left = (percentage * 100) + '%';
             selection.style.left = (percentage * 100) + '%';
             selection.style.width = (windowPercentage * 100) + '%';
             
-            // Automatically adjust end handle position to maintain fixed window size
-            const endHandle = document.getElementById('end-handle');
+            // Automatically adjust end handle position to maintain window size
             endHandle.style.left = ((percentage + windowPercentage) * 100) + '%';
         }
 
@@ -931,11 +1927,16 @@
         function updateEndHandle(percentage) {
             const endHandle = document.getElementById('end-handle');
             const selection = document.getElementById('slider-selection');
+            const startHandle = document.getElementById('start-handle');
+            if (!endHandle || !selection || !startHandle) return;
             
-            // Fixed window size of 520 data points
-            const windowSize = 520;
-            const totalRows = sliderData ? sliderData.totalRows : 1000;
-            const windowPercentage = windowSize / totalRows;
+            const lookbackEl = document.getElementById('lookback');
+            const predLenEl = document.getElementById('pred-len');
+            const lookback = lookbackEl ? (parseInt(lookbackEl.value) || 1024) : 1024;
+            const predLen = predLenEl ? (parseInt(predLenEl.value) || 10) : 10;
+            const windowSize = lookback + predLen;
+            const totalRows = sliderData ? sliderData.totalRows : 1500;
+            const windowPercentage = Math.min(1, windowSize / totalRows);
             
             // Ensure end handle doesn't cause window to exceed data range
             if (percentage - windowPercentage < 0) {
@@ -946,8 +1947,7 @@
             selection.style.left = ((percentage - windowPercentage) * 100) + '%';
             selection.style.width = (windowPercentage * 100) + '%';
             
-            // Automatically adjust start handle position to maintain fixed window size
-            const startHandle = document.getElementById('start-handle');
+            // Automatically adjust start handle position to maintain window size
             startHandle.style.left = ((percentage - windowPercentage) * 100) + '%';
         }
 
@@ -955,11 +1955,10 @@
         function updateSliderFromHandles() {
             const startHandle = document.getElementById('start-handle');
             const endHandle = document.getElementById('end-handle');
+            if (!startHandle || !endHandle || !sliderData || !sliderData.startDate || !sliderData.endDate) return;
             
-            const startPercentage = parseFloat(startHandle.style.left) / 100;
-            const endPercentage = parseFloat(endHandle.style.left) / 100;
-            
-            if (!sliderData) return;
+            const startPercentage = parseFloat(startHandle.style.left || '0') / 100;
+            const endPercentage = parseFloat(endHandle.style.left || '0') / 100;
             
             // Calculate selected time range
             const totalTime = sliderData.endDate.getTime() - sliderData.startDate.getTime();
@@ -969,39 +1968,64 @@
             const startDate = new Date(startTime);
             const endDate = new Date(endTime);
             
-            // Update display information
-            document.getElementById('window-start').textContent = `Start: ${startDate.toLocaleDateString()}`;
-            document.getElementById('window-end').textContent = `End: ${endDate.toLocaleDateString()}`;
+            // Update display information safely
+            safeSetText('window-start', `Start: ${startDate.toLocaleDateString()}`);
+            safeSetText('window-end', `End: ${endDate.toLocaleDateString()}`);
             
-            // Display fixed window size
-            document.getElementById('window-size').textContent = `Window Size: 400 + 120 = 520 data points (fixed)`;
-            
-            // Input field values remain fixed
-            document.getElementById('lookback').value = 400;
-            document.getElementById('pred-len').value = 120;
+            const lookbackEl = document.getElementById('lookback');
+            const predLenEl = document.getElementById('pred-len');
+            const lookback = lookbackEl ? (parseInt(lookbackEl.value) || 1024) : 1024;
+            const predLen = predLenEl ? (parseInt(predLenEl.value) || 10) : 10;
+            const windowSize = lookback + predLen;
+            safeSetText('window-size', `Window Size: ${lookback} + ${predLen} = ${windowSize} data points`);
         }
 
         // Update slider based on input fields
-        function updateSliderFromInputs() {
+        function updateSliderFromInputs(toLatest = false) {
             if (!sliderData) return;
             
-            // Fixed window size: 400 + 120 = 520 data points
-            const lookback = 400;
-            const predLen = 120;
-            const windowSize = lookback + predLen; // Fixed at 520
+            const lookbackEl = document.getElementById('lookback');
+            const predLenEl = document.getElementById('pred-len');
+            let lookback = lookbackEl ? (parseInt(lookbackEl.value) || 1024) : 1024;
+            let predLen = predLenEl ? (parseInt(predLenEl.value) || 10) : 10;
             
-            // Calculate slider position
+            // Clamp lookback and predLen to safe ranges (up to 1024 context)
+            if (lookback > 1024) {
+                lookback = 1024;
+                if (lookbackEl) lookbackEl.value = 1024;
+            }
+            if (lookback < 32) {
+                lookback = 32;
+                if (lookbackEl) lookbackEl.value = 32;
+            }
+            if (predLen > 128) {
+                predLen = 128;
+                if (predLenEl) predLenEl.value = 128;
+            }
+            if (predLen < 5) {
+                predLen = 5;
+                if (predLenEl) predLenEl.value = 5;
+            }
+            
+            const windowSize = lookback + predLen;
             const totalRows = sliderData.totalRows;
             
             if (windowSize > totalRows) {
-                // If window size exceeds total data amount, show error
-                showStatus('error', `Insufficient data, need at least ${windowSize} data points, currently only ${totalRows} available`);
-                return;
+                showStatus('warning', `Dữ liệu có ${totalRows} nến, nhỏ hơn windowSize (${windowSize}).`);
             }
             
-            // Calculate slider position (default select first half of data)
-            const startPercentage = 0.1; // Start from 10%
-            const endPercentage = startPercentage + (windowSize / totalRows);
+            // Calculate slider position (if toLatest is true, default to the latest window)
+            let startPercentage = 0.1;
+            if (toLatest === true) {
+                startPercentage = Math.max(0, (totalRows - windowSize) / totalRows);
+            } else {
+                const startHandle = document.getElementById('start-handle');
+                const currentStart = parseFloat(startHandle ? (startHandle.style.left || '0') : '0') / 100;
+                const windowPercentage = Math.min(1, windowSize / totalRows);
+                startPercentage = Math.min(currentStart, 1 - windowPercentage);
+                startPercentage = Math.max(0, startPercentage);
+            }
+            const endPercentage = Math.min(1.0, startPercentage + (windowSize / totalRows));
             
             // Update handle positions
             updateStartHandle(startPercentage);
@@ -1012,20 +2036,25 @@
         }
 
         // Initialize time window slider
-        function initializeTimeWindowSlider(dataInfo) {
+        function initializeTimeWindowSlider(dataInfo, toLatest = false) {
+            if (!dataInfo || !dataInfo.start_date || !dataInfo.end_date) return;
             sliderData = {
                 startDate: new Date(dataInfo.start_date),
                 endDate: new Date(dataInfo.end_date),
-                totalRows: dataInfo.rows,
-                timeframe: dataInfo.timeframe
+                totalRows: dataInfo.rows || 0,
+                timeframe: dataInfo.timeframe || 'H1'
             };
             
-            // Set slider labels
-            document.getElementById('min-label').textContent = dataInfo.start_date.split('T')[0];
-            document.getElementById('max-label').textContent = dataInfo.end_date.split('T')[0];
+            // Set slider labels safely
+            if (dataInfo.start_date) {
+                safeSetText('min-label', String(dataInfo.start_date).split('T')[0]);
+            }
+            if (dataInfo.end_date) {
+                safeSetText('max-label', String(dataInfo.end_date).split('T')[0]);
+            }
             
             // Initialize slider position
-            updateSliderFromInputs();
+            updateSliderFromInputs(toLatest);
         }
 
         // Start prediction
@@ -1036,52 +2065,63 @@
             }
             
             if (!modelLoaded) {
-                showStatus('error', 'Please load model first');
-                return;
+                await checkModelStatus();
+                if (!modelLoaded) {
+                    showStatus('error', 'Please load model first');
+                    return;
+                }
             }
             
             try {
                 showLoading(true);
-                document.getElementById('predict-btn').disabled = true;
+                const pBtn = document.getElementById('predict-btn');
+                if (pBtn) pBtn.disabled = true;
                 
-                const lookback = parseInt(document.getElementById('lookback').value);
-                const predLen = parseInt(document.getElementById('pred-len').value);
-                
-                // Get selected time range from time window slider
-                const startHandle = document.getElementById('start-handle');
-                const startPercentage = parseFloat(startHandle.style.left) / 100;
-                
-                if (!sliderData) {
-                    showStatus('error', 'Time window slider not initialized');
-                    return;
-                }
-                
-                // Calculate selected time range
-                const totalTime = sliderData.endDate.getTime() - sliderData.startDate.getTime();
-                const startTime = sliderData.startDate.getTime() + (totalTime * startPercentage);
-                const startDate = new Date(startTime);
+                const lookback = parseInt(document.getElementById('lookback').value) || 1024;
+                const predLen = parseInt(document.getElementById('pred-len').value) || 10;
                 
                 // Get prediction quality parameters
                 const temperature = parseFloat(document.getElementById('temperature').value);
                 const topP = parseFloat(document.getElementById('top-p').value);
                 const sampleCount = parseInt(document.getElementById('sample-count').value);
                 
+                const useCalib = document.getElementById('use-calibration-toggle')?.checked ?? true;
+                const sym = document.getElementById('mt5-symbol-select')?.value || currentSelectedSymbol || 'XAUUSD';
+                const tf = document.getElementById('mt5-timeframe-select')?.value || 'H1';
+
                 let predictionParams = {
                     file_path: currentDataFile,
+                    mode: forecastMode,
                     lookback: lookback,
                     pred_len: predLen,
-                    start_date: startDate.toISOString().slice(0, 16), // Format as YYYY-MM-DDTHH:MM
+                    predict_length: predLen,
                     temperature: temperature,
                     top_p: topP,
-                    sample_count: sampleCount
+                    sample_count: sampleCount,
+                    use_calibration: useCalib,
+                    symbol: sym,
+                    timeframe: tf
                 };
+
+                // Only require & send start_date when in backtest mode!
+                if (forecastMode === 'backtest') {
+                    if (!sliderData) {
+                        showStatus('error', 'Time window slider not initialized for backtest');
+                        return;
+                    }
+                    const startHandle = document.getElementById('start-handle');
+                    const startPercentage = parseFloat(startHandle.style.left || '0') / 100;
+                    const totalTime = sliderData.endDate.getTime() - sliderData.startDate.getTime();
+                    const startTime = sliderData.startDate.getTime() + (totalTime * startPercentage);
+                    const startDate = new Date(startTime);
+                    predictionParams.start_date = startDate.toISOString().slice(0, 16);
+                }
                 
                 console.log('🚀 Starting prediction, parameters:', predictionParams);
                 
                 const response = await axios.post('/api/predict', predictionParams);
                 
                 if (response.data.success) {
-                    // Display prediction results
                     displayPredictionResult(response.data);
                     showStatus('success', response.data.message);
                 } else {
@@ -1092,42 +2132,233 @@
                 showStatus('error', `Prediction failed: ${error.response?.data?.error || error.message}`);
             } finally {
                 showLoading(false);
-                document.getElementById('predict-btn').disabled = false;
+                const pBtn = document.getElementById('predict-btn');
+                if (pBtn) pBtn.disabled = false;
             }
         }
 
         // Display prediction results
         function displayPredictionResult(result) {
-            // Display chart
+            // Display chart with Pro Trading UX
             const chartData = JSON.parse(result.chart);
-            Plotly.newPlot('chart', chartData.data, chartData.layout);
+            console.log("Plotly Data Payload:", chartData);
+            renderTradingChart(chartData);
             
-            // Display comparison analysis (if actual data exists)
-            if (result.has_comparison) {
-                displayComparisonAnalysis(result);
-            } else {
-                document.getElementById('comparison-section').style.display = 'none';
-            }
-        }
+            const resultsSection = document.getElementById('results-section');
+            if (resultsSection) resultsSection.style.display = 'block';
 
-        // Display comparison analysis
-        function displayComparisonAnalysis(result) {
-            document.getElementById('comparison-section').style.display = 'block';
-            
-            // Update comparison information
-            document.getElementById('prediction-type').textContent = result.prediction_type;
-            document.getElementById('comparison-data').textContent = `${result.actual_data.length} actual data points`;
-            
-            // Calculate error statistics
-            const errorStats = getPredictionQuality(result.prediction_results, result.actual_data);
-            
-            // Display error statistics
-            document.getElementById('mae').textContent = errorStats.mae.toFixed(4);
-            document.getElementById('rmse').textContent = errorStats.rmse.toFixed(4);
-            document.getElementById('mape').textContent = errorStats.mape.toFixed(2);
-            
-            // Fill comparison table
-            fillComparisonTable(result.prediction_results, result.actual_data);
+            const summary = result.summary || {};
+            const isLive = (result.mode === 'live');
+
+            // Update badge on top of chart
+            const badge = document.getElementById('chart-mode-badge');
+            if (badge) {
+                if (isLive) {
+                    badge.textContent = '🟢 Chế độ Live Future Forecast';
+                    badge.style.background = '#ecfdf5';
+                    badge.style.color = '#065f46';
+                } else {
+                    badge.textContent = '🔍 Chế độ Đối chiếu (Backtest)';
+                    badge.style.background = '#eff6ff';
+                    badge.style.color = '#1e40af';
+                }
+            }
+
+            // Update Section Title & Subtitle
+            const resTitle = document.getElementById('results-title');
+            const resSubtitle = document.getElementById('results-subtitle');
+            if (resTitle) {
+                resTitle.textContent = isLive 
+                    ? '🔮 Bảng Dự Phóng Xu Hướng Tương Lai (Live Forecast)' 
+                    : '📊 Đối Chiếu Dự Báo vs Thực Tế (Backtest Analysis)';
+            }
+            if (resSubtitle) {
+                resSubtitle.textContent = isLive
+                    ? `Dự phóng ${summary.horizon || result.prediction_results?.length || 10} nến tiếp theo bắt đầu từ ${summary.first_forecast_time || 'nến tương lai'}`
+                    : `Đối chiếu mô hình trên ${result.actual_data ? result.actual_data.length : 0} nến lịch sử`;
+            }
+
+            // Render KPI Grid
+            const kpiGrid = document.getElementById('kpi-grid');
+            if (kpiGrid) {
+                if (isLive) {
+                    const trendBadge = summary.trend_signal === 'BULLISH'
+                        ? '<span class="badge-bullish">▲ TĂNG TRƯỞNG</span>'
+                        : (summary.trend_signal === 'BEARISH' 
+                            ? '<span class="badge-bearish">▼ SUY GIẢM</span>' 
+                            : '<span style="color:#b45309;background:#fef3c7;padding:3px 8px;border-radius:12px;font-weight:600;font-size:12px;">▶ ĐI NGANG</span>');
+                    const changeColor = summary.total_change >= 0 ? '#10b981' : '#ef4444';
+                    const changeSign = summary.total_change >= 0 ? '+' : '';
+
+                    const isCalibrated = Boolean(summary.is_calibrated && summary.calibration_info);
+                    const calInfo = summary.calibration_info || {};
+
+                    let targetCardHtml = '';
+                    if (isCalibrated) {
+                        targetCardHtml = `
+                            <div class="kpi-card" style="border: 1px solid #67e8f9; background: #ecfeff;">
+                                <div class="kpi-label" style="color: #0e7490;">🎯 Mục tiêu sau Hiệu chỉnh</div>
+                                <div class="kpi-val" style="color: #0891b2;">${summary.calibrated_terminal_price != null ? summary.calibrated_terminal_price.toFixed(4) : '-'}</div>
+                                <div class="kpi-sub">Thô: ${summary.terminal_price.toFixed(4)} | k: ${calInfo.slope_gain_k}x | Bias: ${calInfo.bias_pct}%</div>
+                            </div>
+                        `;
+                    } else {
+                        targetCardHtml = `
+                            <div class="kpi-card">
+                                <div class="kpi-label">Mục tiêu dự phóng (Nến cuối)</div>
+                                <div class="kpi-val" style="color: ${changeColor}">${summary.terminal_price != null ? summary.terminal_price.toFixed(4) : '-'}</div>
+                                <div class="kpi-sub">Mốc: ${summary.last_forecast_time || '-'}</div>
+                            </div>
+                        `;
+                    }
+
+                    kpiGrid.innerHTML = `
+                        <div class="kpi-card">
+                            <div class="kpi-label">Tín hiệu Xu hướng</div>
+                            <div class="kpi-val" style="margin-top: 4px;">${trendBadge}</div>
+                            <div class="kpi-sub">${summary.trend_label || ''}</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">Giá chốt hiện tại</div>
+                            <div class="kpi-val">${summary.baseline_price != null ? summary.baseline_price.toFixed(4) : '-'}</div>
+                            <div class="kpi-sub">Mốc: ${summary.last_historical_time || 'Mới nhất'}</div>
+                        </div>
+                        ${targetCardHtml}
+                        <div class="kpi-card">
+                            <div class="kpi-label">Biến động kỳ vọng</div>
+                            <div class="kpi-val" style="color: ${changeColor}">${changeSign}${summary.total_change_pct != null ? summary.total_change_pct.toFixed(2) : '0.00'}%</div>
+                            <div class="kpi-sub">Chênh lệch: ${changeSign}${summary.total_change != null ? summary.total_change.toFixed(4) : '0.0000'} pts</div>
+                        </div>
+                    `;
+                } else {
+                    const errorStats = getPredictionQuality(result.prediction_results, result.actual_data);
+                    kpiGrid.innerHTML = `
+                        <div class="kpi-card">
+                            <div class="kpi-label">Mean Absolute Error (MAE)</div>
+                            <div class="kpi-val" style="color: #2563eb">${errorStats.mae.toFixed(4)}</div>
+                            <div class="kpi-sub">Sai số tuyệt đối bình quân</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">Root Mean Sq. Error (RMSE)</div>
+                            <div class="kpi-val" style="color: #7c3aed">${errorStats.rmse.toFixed(4)}</div>
+                            <div class="kpi-sub">Căn bậc 2 sai số bình phương</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">MAPE (%)</div>
+                            <div class="kpi-val" style="color: #0891b2">${errorStats.mape.toFixed(2)}%</div>
+                            <div class="kpi-sub">Phần trăm sai số tương đối</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">Số nến kiểm thử</div>
+                            <div class="kpi-val">${result.actual_data ? result.actual_data.length : 0}</div>
+                            <div class="kpi-sub">Nến đối chiếu thực tế</div>
+                        </div>
+                    `;
+                }
+            }
+
+            // Render Table (Auto-expanding height, no internal scrollbar)
+            const tableHeader = document.getElementById('forecast-table-head');
+            const tableBody = document.getElementById('forecast-table-body');
+
+            if (tableHeader && tableBody) {
+                if (isLive) {
+                    const hasCalibrated = Array.isArray(result.calibrated_predictions) && result.calibrated_predictions.length > 0;
+                    if (hasCalibrated) {
+                        tableHeader.innerHTML = `
+                            <tr>
+                                <th style="width: 60px;">Bước</th>
+                                <th>Thời gian Tương lai</th>
+                                <th>Dự phóng Thô</th>
+                                <th style="color: #0891b2;">🎯 Sau Hiệu chỉnh (Calibrated)</th>
+                                <th>Biến động so với Giá chốt</th>
+                                <th>Bù trừ Bias</th>
+                            </tr>
+                        `;
+                        let rowsHtml = '';
+                        const rows = result.prediction_results || [];
+                        const calRows = result.calibrated_predictions || [];
+                        rows.forEach((r, idx) => {
+                            const cal = calRows[idx] || {};
+                            const calPrice = cal.close != null ? cal.close : r.close;
+                            const cumSign = r.cum_change >= 0 ? '+' : '';
+                            const cumColor = r.cum_change >= 0 ? '#059669' : '#dc2626';
+
+                            rowsHtml += `
+                                <tr>
+                                    <td><strong style="color: #64748b;">+${r.step || (idx + 1)}</strong></td>
+                                    <td style="font-weight: 600; color: #1e293b;">${r.timestamp}</td>
+                                    <td style="font-weight: 500; color: #64748b;">${r.close.toFixed(4)}</td>
+                                    <td style="font-weight: 700; color: #0891b2; font-size: 14px;">${calPrice.toFixed(4)}</td>
+                                    <td style="font-weight: 600; color: ${cumColor};">${cumSign}${r.cum_change_pct.toFixed(2)}% (${cumSign}${r.cum_change.toFixed(4)})</td>
+                                    <td style="font-weight: 500; color: #b45309;">${cal.bias_applied_pts != null ? (cal.bias_applied_pts >= 0 ? '-' : '+') + Math.abs(cal.bias_applied_pts).toFixed(4) : '-'} pts</td>
+                                </tr>
+                            `;
+                        });
+                        tableBody.innerHTML = rowsHtml;
+                    } else {
+                        tableHeader.innerHTML = `
+                            <tr>
+                                <th style="width: 70px;">Bước</th>
+                                <th>Thời gian Tương lai</th>
+                                <th>Giá Dự phóng (Close)</th>
+                                <th>Biến động so với Giá chốt</th>
+                                <th>Biến động từng nến</th>
+                            </tr>
+                        `;
+                        let rowsHtml = '';
+                        const rows = result.prediction_results || [];
+                        rows.forEach((r, idx) => {
+                            const cumSign = r.cum_change >= 0 ? '+' : '';
+                            const cumColor = r.cum_change >= 0 ? '#059669' : '#dc2626';
+                            const stepSign = r.step_change >= 0 ? '+' : '';
+                            const stepColor = r.step_change >= 0 ? '#059669' : '#dc2626';
+
+                            rowsHtml += `
+                                <tr>
+                                    <td><strong style="color: #64748b;">+${r.step || (idx + 1)}</strong></td>
+                                    <td style="font-weight: 600; color: #1e293b;">${r.timestamp}</td>
+                                    <td style="font-weight: 700; color: #2563eb; font-size: 14px;">${r.close.toFixed(4)}</td>
+                                    <td style="font-weight: 600; color: ${cumColor};">${cumSign}${r.cum_change_pct.toFixed(2)}% (${cumSign}${r.cum_change.toFixed(4)})</td>
+                                    <td style="font-weight: 500; color: ${stepColor};">${stepSign}${r.step_change_pct.toFixed(2)}% (${stepSign}${r.step_change.toFixed(4)})</td>
+                                </tr>
+                            `;
+                        });
+                        tableBody.innerHTML = rowsHtml;
+                    }
+                } else {
+                    tableHeader.innerHTML = `
+                        <tr>
+                            <th style="width: 70px;">Bước</th>
+                            <th>Thời gian</th>
+                            <th>Giá Thực tế (Actual)</th>
+                            <th>Giá Dự báo (Predicted)</th>
+                            <th>Sai số Tuyệt đối</th>
+                            <th>Phần trăm Sai số</th>
+                        </tr>
+                    `;
+                    let rowsHtml = '';
+                    const actuals = result.actual_data || [];
+                    actuals.forEach((r, idx) => {
+                        const act = r.actual_close != null ? r.actual_close : (r.close || 0);
+                        const pred = r.predicted_close != null ? r.predicted_close : (result.prediction_results[idx]?.close || 0);
+                        const diff = Math.abs(pred - act);
+                        const diffPct = act !== 0 ? (diff / act * 100) : 0;
+
+                        rowsHtml += `
+                            <tr>
+                                <td><strong style="color: #64748b;">+${r.step || (idx + 1)}</strong></td>
+                                <td style="font-weight: 600;">${r.timestamp}</td>
+                                <td style="font-weight: 700; color: #0284c7;">${act.toFixed(4)}</td>
+                                <td style="font-weight: 700; color: #ea580c;">${pred.toFixed(4)}</td>
+                                <td style="font-weight: 600; color: #475569;">${diff.toFixed(4)}</td>
+                                <td style="font-weight: 600; color: ${diffPct > 2 ? '#dc2626' : '#059669'};">${diffPct.toFixed(2)}%</td>
+                            </tr>
+                        `;
+                    });
+                    tableBody.innerHTML = rowsHtml;
+                }
+            }
         }
 
         // Calculate prediction quality metrics
@@ -1188,48 +2419,118 @@
 
         // Set up event listeners
         function setupEventListeners() {
-            // Load model button
-            document.getElementById('load-model-btn').addEventListener('click', loadModel);
+            // Load model button (if present)
+            const loadModelBtn = document.getElementById('load-model-btn');
+            if (loadModelBtn) {
+                loadModelBtn.addEventListener('click', loadModel);
+            }
+            
+            // MT5 Explorer Event Listeners
+            const catSelect = document.getElementById('mt5-category-select');
+            if (catSelect) {
+                catSelect.addEventListener('change', renderMT5Symbols);
+            }
+            
+            const searchInput = document.getElementById('mt5-symbol-search');
+            if (searchInput) {
+                searchInput.addEventListener('input', renderMT5Symbols);
+            }
+            
+            const symSelect = document.getElementById('mt5-symbol-select');
+            if (symSelect) {
+                symSelect.addEventListener('change', updateMT5SymbolDetail);
+            }
+
+            const tfSelect = document.getElementById('mt5-timeframe-select');
+            if (tfSelect) {
+                tfSelect.addEventListener('change', function() {
+                    const calTfEl = document.getElementById('cal-timeframe');
+                    if (calTfEl) calTfEl.value = this.value;
+                    const sym = document.getElementById('mt5-symbol-select')?.value || currentSelectedSymbol || 'XAUUSD';
+                    checkCalibrationProfile(sym, this.value);
+                });
+            }
+
+            const calSym = document.getElementById('cal-symbol');
+            if (calSym) {
+                calSym.addEventListener('change', function() {
+                    const tf = document.getElementById('cal-timeframe')?.value || 'H1';
+                    checkCalibrationProfile(this.value.trim().toUpperCase(), tf);
+                });
+            }
+
+            const calTf = document.getElementById('cal-timeframe');
+            if (calTf) {
+                calTf.addEventListener('change', function() {
+                    const sym = document.getElementById('cal-symbol')?.value?.trim().toUpperCase() || 'XAUUSD';
+                    checkCalibrationProfile(sym, this.value);
+                });
+            }
+            
+            const syncBtn = document.getElementById('sync-mt5-btn');
+            if (syncBtn) {
+                syncBtn.addEventListener('click', syncMT5Data);
+            }
+            
+            // Backward compatibility button (if present)
+            const fetchMt5Btn = document.getElementById('fetch-mt5-btn');
+            if (fetchMt5Btn) {
+                fetchMt5Btn.addEventListener('click', syncMT5Data);
+            }
             
             // Load data button
-            document.getElementById('load-data-btn').addEventListener('click', loadData);
+            const loadDataBtn = document.getElementById('load-data-btn');
+            if (loadDataBtn) loadDataBtn.addEventListener('click', loadData);
             
             // Prediction button
-            document.getElementById('predict-btn').addEventListener('click', startPrediction);
+            const predictBtn = document.getElementById('predict-btn');
+            if (predictBtn) predictBtn.addEventListener('click', startPrediction);
             
             // Prediction quality parameter sliders
-            document.getElementById('temperature').addEventListener('input', function() {
-                document.getElementById('temperature-value').textContent = this.value;
-            });
+            const tempEl = document.getElementById('temperature');
+            if (tempEl) {
+                tempEl.addEventListener('input', function() {
+                    safeSetText('temperature-value', this.value);
+                });
+            }
             
-            document.getElementById('top-p').addEventListener('input', function() {
-                document.getElementById('top-p-value').textContent = this.value;
-            });
+            const topPEl = document.getElementById('top-p');
+            if (topPEl) {
+                topPEl.addEventListener('input', function() {
+                    safeSetText('top-p-value', this.value);
+                });
+            }
             
             // Update slider when lookback window size changes
-            document.getElementById('lookback').addEventListener('input', updateSliderFromInputs);
-            document.getElementById('pred-len').addEventListener('input', updateSliderFromInputs);
+            const lookbackEl = document.getElementById('lookback');
+            if (lookbackEl) lookbackEl.addEventListener('input', updateSliderFromInputs);
+            const predLenEl = document.getElementById('pred-len');
+            if (predLenEl) predLenEl.addEventListener('input', updateSliderFromInputs);
         }
 
         // Display status information
         function showStatus(type, message) {
             const statusDiv = document.getElementById('model-status');
+            if (!statusDiv) return;
             statusDiv.className = `status ${type}`;
             statusDiv.textContent = message;
             statusDiv.style.display = 'block';
             
             // Auto-hide
             setTimeout(() => {
-                statusDiv.style.display = 'none';
+                if (statusDiv) statusDiv.style.display = 'none';
             }, 5000);
         }
 
         // Show/hide loading status
         function showLoading(show) {
             const loadingDiv = document.getElementById('loading');
+            if (!loadingDiv) return;
             if (show) {
+                loadingDiv.style.display = 'block';
                 loadingDiv.classList.add('show');
             } else {
+                loadingDiv.style.display = 'none';
                 loadingDiv.classList.remove('show');
             }
         }
