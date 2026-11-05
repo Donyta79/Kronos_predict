@@ -161,10 +161,57 @@ Nhằm duy trì kho lưu trữ Git nhẹ, sạch và tuân thủ chuẩn DevOps 
 - **Vị trí Lưu trữ Cục bộ:** File checkpoint được lưu trong thư mục bộ nhớ đệm toàn cục của người dùng (`~/.cache/huggingface/hub/` hoặc `%USERPROFILE%\.cache\huggingface\hub\`), hoàn toàn nằm ngoài cây thư mục git của dự án.
 - **Chính sách Git:** `.gitignore` chặn toàn bộ định dạng nhị phân nặng: `*.ckpt`, `*.pt`, `*.bin`, `*.safetensors`, `*.onnx`, `checkpoints/`. Khi deploy môi trường mới, server sẽ tự động fetch checkpoint một lần duy nhất trong lần khởi động đầu tiên.
 
-### 6.2. Quy chuẩn Lưu trữ Bộ nhớ Đệm Nến MT5 (`data/*.csv`)
-- Mỗi khi `fetch_mt5_candles_unified()` thực hiện kéo nến thành công từ MT5 Terminal, hệ thống tự động lưu bản sao tại:
+### 6.2. Quy chuẩn Lưu trữ Bộ nhớ Đệm Nến MT5 & yfinance (`data/*.csv`)
+- Mỗi khi `fetch_candles()` hoặc `fetch_mt5_candles_unified()` thực hiện kéo nến thành công từ MT5 Terminal hoặc Yahoo Finance, hệ thống tự động lưu bản sao tại:
   `data/{RESOLVED_SYMBOL}_{CANONICAL_TF}_{COUNT}.csv`
 - **Mục đích:** Đóng vai trò là tầng Fallback Cache cục bộ. Trong trường hợp MT5 Terminal bảo trì hoặc ngắt kết nối mạng tạm thời, các endpoint dự báo và hiệu chỉnh có thể ngay lập tức đọc nến từ file cache này để duy trì hoạt động không gián đoạn.
 - **Chính sách Git:** Mọi tệp dữ liệu nến `data/*.csv`, `data/*.parquet`, `data/*.feather` đều được loại trừ trong `.gitignore`. Thư mục `data/profiles/` và `data/calibration/` chỉ duy trì tệp rỗng `.gitkeep` để Git theo dõi cấu trúc cây thư mục.
+
+---
+
+## 7. Động cơ Lấy Dữ liệu Thị trường Kép (Dual-Source Data Engine: MT5 + Yahoo Finance Fallback)
+
+### 7.1. Bối cảnh & Nguyên nhân Lỗi 400 Cổ phiếu Mỹ (CFD)
+- Nhiều Broker MetaTrader 5 không mở sẵn toàn bộ danh mục Cổ phiếu Mỹ hoặc sử dụng định dạng tiền tố/hậu tố đặc thù (`#AAPL`, `AAPL.us`, `NVDA_i`, `MSFTm`). Khi TradingAgents hoặc Telegram Bot gọi API với mã cổ phiếu tiêu chuẩn (`AAPL`, `NVDA`), MT5 trả về rỗng khiến backend Kronos ném mã lỗi 400 Bad Request do thiếu nến.
+- Ngoài ra, lịch sử nến CFD cổ phiếu trên một số tài khoản demo MT5 chỉ có vài chục nến, không đủ ngưỡng tối thiểu $L + H = 1024 + 10 = 1034$ nến để chạy Walk-Forward Auto-Calibration.
+
+### 7.2. Quy trình Nạp Nến 4 Bước Đa Tầng (Multi-Tier Fallback Pipeline)
+Hàm `fetch_candles(symbol, timeframe, n_bars=512)` tại [`webui/data_engine.py`](file:///d:/PROJECTS/Kronos/webui/data_engine.py) thực hiện tuần tự:
+
+1. **Bước 1 - Heuristic Symbol Inspection:**
+   - Phát hiện các dạng định dạng broker CFD (`#AAPL`, `AAPL.us`, `NVDA_i`).
+   - Sử dụng hàm `clean_ticker_for_yfinance(symbol)` tách lọc tiền tố `#`, hậu tố `.us`, `.raw`, `_i`, `m` và chuyển dấu chấm thành gạch ngang (e.g. `BRK.B` $\rightarrow$ `BRK-B`).
+2. **Bước 2 - Quét Broker MT5 với Candidate Matrix:**
+   - Tạo tập hợp ký hiệu khả dĩ: `[symbol, f"#{symbol}", f"{symbol}.us", f"{symbol}m", f"{symbol}_i"]`.
+   - Nếu tìm thấy trên MT5 và nạp đủ $\ge 100$ nến $\rightarrow$ trả về kết quả từ nguồn `mt5`. (Áp dụng tự động cho các cặp Forex, Vàng, Tiền ảo vốn có độ trễ cực thấp trên broker).
+3. **Bước 3 - Fallback Sang Dữ liệu Thật (Yahoo Finance):**
+   - Nếu MT5 không có mã hoặc nến trả về $< 100$ nến $\rightarrow$ kích hoạt tải nến thật từ Yahoo Finance (`yfinance.Ticker`).
+   - Ánh xạ khung thời gian:
+     - `M1 -> '1m'`, `M5 -> '5m'`, `M15 -> '15m'`, `M30 -> '30m'`
+     - `H1 -> '1h'`, `H4 -> '4h'`, `D1 -> '1d'`, `W1 -> '1wk'`, `MN1 -> '1mo'`
+   - Tự động chọn tham số `period`: với `1h` lấy `period='730d'` (cung cấp hơn 5000 nến); với `1d` lấy `period='5y'` (cung cấp hơn 1250 nến).
+   - **Khử múi giờ (Timezone Normalization):** Áp dụng `df.index.tz_localize(None)` loại bỏ offset múi giờ (e.g. `-05:00`), chuyển toàn bộ cột `time` và `timestamps` về kiểu `datetime64[ns]` tz-naive đồng nhất với MT5.
+   - Chuẩn hóa cột đầy đủ: `['time', 'open', 'high', 'low', 'close', 'tick_volume', 'volume', 'timestamps']`.
+4. **Bước 4 - Fallback Cache Ngoại tuyến (Offline Local CSV):**
+   - Nếu cả 2 kênh trực tuyến đều không phản hồi, tìm kiếm file CSV lớn nhất trong thư mục `data/` có tên bắt đầu bằng ký hiệu tài sản.
+
+### 7.3. Quy Chuẩn Trả Về Mã Lỗi HTTP cho External Agents
+Nhằm đảm bảo TradingAgents và Telegram Bot xử lý lỗi chính xác theo ngữ nghĩa RESTful:
+- **HTTP 422 Unprocessable Entity:** Trả về khi không thể tìm thấy hoặc nạp nến cho symbol ở bất kỳ nguồn nào:
+  ```json
+  {
+    "status": "error",
+    "message": "Không thể lấy dữ liệu nến cho NONEXISTENT_TICKER"
+  }
+  ```
+- **HTTP 400 Bad Request:** Trả về khi đã tìm thấy dữ liệu nhưng tổng số nến ít hơn yêu cầu tối thiểu $L + H$:
+  ```json
+  {
+    "status": "error",
+    "message": "Số nến không đủ mức tối thiểu. Cần ít nhất 1034 nến (lookback 1024 + horizon 10), hiện có 50 nến."
+  }
+  ```
+- **HTTP 200 OK:** Đối với mọi cổ phiếu Mỹ phổ biến (`AAPL`, `NVDA`, `MSFT`, `TSLA`...), `yfinance` cung cấp đầy đủ hàng nghìn nến lịch sử giúp Walk-Forward Auto-Calibration và Signal Engine thực thi thành công 100%.
+
 
 

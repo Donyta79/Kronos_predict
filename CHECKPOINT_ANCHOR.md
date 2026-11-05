@@ -9,12 +9,12 @@ Tài liệu neo giữ trạng thái hệ thống, lịch sử giải quyết l�
 | Tiêu chí | Trạng thái | Chi tiết Đánh giá |
 | :--- | :---: | :--- |
 | **Mô hình Dự báo** | :white_check_mark: HOÀN THIỆN | Google TimesFM 2.0 (500M Parameters), Context Length = 1024 nến |
-| **Data Engine MT5** | :white_check_mark: HOÀN THIỆN | Unified Fetch Pipeline (`fetch_mt5_candles_unified`), Thread-safe Lock |
-| **Độ ổn định API** | :white_check_mark: HOÀN THIỆN | Đã fix triệt để lỗi 500, bọc try...except và log traceback toàn diện |
+| **Data Engine Nạp Kép** | :white_check_mark: HOÀN THIỆN | Dual-Source Engine: MT5 Broker + Fallback Thị trường Thật Yahoo Finance (`yfinance`) |
+| **Độ ổn định API** | :white_check_mark: HOÀN THIỆN | Xử lý lỗi chuẩn RESTful: 422 khi không tìm thấy nến, 400 khi thiếu nến, bọc try...except toàn diện |
 | **Khung thời gian (TF)** | :white_check_mark: HOÀN THIỆN | Hỗ trợ 21 timeframe (M1..MN1), nhận diện chữ hoa, chữ thường (`m15`), số (`"15"`) |
-| **Đa Tài sản (Multi-Asset)** | :white_check_mark: HOÀN THIỆN | Tự động phân giải hậu tố broker (`XAUUSDm`, `BTCUSD.raw`, `GBPUSD+`...) |
+| **Đa Tài sản (Multi-Asset)** | :white_check_mark: HOÀN THIỆN | Hỗ trợ Forex, Kim loại, Crypto và toàn bộ Cổ phiếu Mỹ (CFDs: AAPL, NVDA, MSFT, TSLA...) |
 | **Tốc độ Walk-Forward** | :white_check_mark: TỐI ƯU HÓA | Batched Inference (Batch 10), rút ngắn 50 windows từ >2 phút xuống ~35s |
-| **Bộ Kiểm thử (Pytest)** | :white_check_mark: 100% PASS | **12/12 test cases** (Unit, Integration, Headless API, Adaptive Windows) |
+| **Bộ Kiểm thử (Pytest)** | :white_check_mark: 100% PASS | **28/28 test cases** (Data Fetch, Unit, Integration, Headless API, Adaptive Windows) |
 | **Dịch vụ Backend** | :white_check_mark: HOẠT ĐỘNG | Lắng nghe tại `http://0.0.0.0:7070` |
 | **Chuẩn hóa Git & .gitignore** | :white_check_mark: HOÀN THIỆN | Loại trừ nến .csv, profiles .json, checkpoints lớn, .venv; duy trì .gitkeep |
 
@@ -41,6 +41,21 @@ Tài liệu neo giữ trạng thái hệ thống, lịch sử giải quyết l�
   1. Thiết lập file `.gitignore` chuẩn hóa với 6 nhóm quy tắc chặt chẽ (Environment/Secrets, Python bytecode & venvs, IDE configs, AI model checkpoints, market candle data, logs & temp files).
   2. Tạo các placeholder `.gitkeep` tại `data/profiles/.gitkeep`, `data/calibration/.gitkeep`, và `webui/prediction_results/.gitkeep` để duy trì cấu trúc thư mục rỗng chuẩn mực trên Git mà không theo dõi nội dung sinh ra bên trong.
   3. Cập nhật đồng bộ chính sách lưu trữ vào bộ 3 Context Anchors (`CODE_MAP.md`, `SYSTEM_MANUAL.md`, `CHECKPOINT_ANCHOR.md`).
+
+### 2.3. [x] Khắc phục lỗi 400 Bad Request cho Cổ phiếu Mỹ - Tích hợp Real Data Fallback cho Kronos
+- **Hiện tượng:** Khi TradingAgents hoặc Telegram Bot gọi API `/api/calibrate/run` hoặc `/api/forecast/signal` với các mã cổ phiếu Mỹ (`AAPL`, `MSFT`, `NVDA`...), hệ thống trả về mã lỗi `400 Bad Request`. Nguyên nhân do broker MT5 không có mã hoặc trả về lịch sử quá ngắn ($< 100$ nến), không đủ ngưỡng chạy TimesFM và Walk-Forward Calibration.
+- **Giải pháp triển khai:**
+  1. **Tạo Module Nạp Nến Kép [`webui/data_engine.py`](file:///d:/PROJECTS/Kronos/webui/data_engine.py):**
+     - Xây dựng hàm `fetch_candles(symbol, timeframe, n_bars=512)`.
+     - Nhận diện và làm sạch ký hiệu broker CFD (`#AAPL`, `AAPL.us`, `NVDA_i`, `MSFTm` $\rightarrow$ `AAPL`, `NVDA`).
+     - Tự động quét MT5 với danh sách candidate symbols. Nếu MT5 trả về `None` hoặc $< 100$ nến $\rightarrow$ tự động chuyển tiếp sang tải nến thật từ Yahoo Finance (`yfinance`).
+     - Khử múi giờ chuẩn mực `df.index.tz_localize(None)` đưa DatetimeIndex về `datetime64[ns]` tz-naive đồng nhất với MT5.
+  2. **Chuẩn hóa Mã Lỗi RESTful:**
+     - Nếu không tìm thấy nến ở cả MT5 lẫn yfinance: Trả về **HTTP 422 Unprocessable Entity** kèm thông báo `{status: "error", message: f"Không thể lấy dữ liệu nến cho {symbol}"}` rõ ràng.
+     - Nếu nạp được nến nhưng $< L + H$: Trả về **HTTP 400 Bad Request** với số lượng nến hiện có vs số lượng nến cần thiết.
+     - Với các cổ phiếu Mỹ thông dụng (`AAPL`, `NVDA`, `MSFT`...), `yfinance` cung cấp trên 5000 nến, trả về **HTTP 200 OK** trơn tru.
+  3. **Bảo toàn Chu trình Giao tiếp:** Giữ nguyên 100% schema JSON đầu ra của `/api/calibrate/run` và `/api/forecast/signal` để các AI Agent không bị gãy chu trình phân tích.
+  4. **Kiểm thử Toàn diện:** Bổ sung [`tests/test_data_fetch.py`](file:///d:/PROJECTS/Kronos/tests/test_data_fetch.py) (9/9 pass), nâng tổng số bài kiểm thử của dự án lên **28/28 tests PASS 100%**.
 
 ---
 
@@ -70,9 +85,9 @@ uv run python webui/app.py
 
 ### 4.2. Chạy Toàn bộ Suite Kiểm thử (Pytest)
 ```powershell
-uv run pytest tests/test_calibration.py tests/test_headless_flow.py -v
+uv run pytest tests/test_calibration.py tests/test_data_fetch.py tests/test_headless_flow.py tests/test_mt5_selector.py tests/test_plotly_serialization.py -v
 ```
-> Kết quả kỳ vọng: `12 passed in ~6.5s`.
+> Kết quả kỳ vọng: `28 passed in ~40s`.
 
 ### 4.3. Mẫu Gọi API dành cho External Agents (Telegram Bot / TradingAgents)
 
@@ -80,29 +95,30 @@ uv run pytest tests/test_calibration.py tests/test_headless_flow.py -v
 ```bash
 curl -X POST http://127.0.0.1:7070/api/calibrate/check \
   -H "Content-Type: application/json" \
-  -d '{"symbol": "XAUUSD", "timeframe": "H1"}'
+  -d '{"symbol": "AAPL", "timeframe": "H1"}'
 ```
 
-#### B. Chạy Hiệu chỉnh Walk-Forward Tự động (Headless Sync)
+#### B. Chạy Hiệu chỉnh Walk-Forward Cổ phiếu Mỹ (Headless Sync với yfinance)
 ```bash
 curl -X POST http://127.0.0.1:7070/api/calibrate/run \
   -H "Content-Type: application/json" \
   -d '{
-    "symbol": "BTCUSD",
-    "timeframe": "H4",
+    "symbol": "AAPL",
+    "timeframe": "H1",
     "lookback": 1024,
-    "horizon": 15,
+    "horizon": 10,
     "step_size": 20,
-    "max_windows": 50
+    "max_windows": 50,
+    "sync": true
   }'
 ```
 
-#### C. Lấy Tín hiệu Giao dịch Định lượng (Signal Engine)
+#### C. Lấy Tín hiệu Giao dịch Định lượng Cổ phiếu Mỹ (Signal Engine)
 ```bash
 curl -X POST http://127.0.0.1:7070/api/forecast/signal \
   -H "Content-Type: application/json" \
   -d '{
-    "symbol": "XAUUSD",
+    "symbol": "NVDA",
     "timeframe": "H1",
     "lookback": 512,
     "horizon": 10,

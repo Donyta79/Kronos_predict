@@ -40,6 +40,25 @@ except ImportError:
     )
 
 try:
+    from webui.data_engine import (
+        fetch_candles,
+        CandleFetchResult,
+        fetch_mt5_candles,
+        fetch_yfinance_candles,
+        clean_ticker_for_yfinance,
+        is_likely_us_stock
+    )
+except ImportError:
+    from data_engine import (
+        fetch_candles,
+        CandleFetchResult,
+        fetch_mt5_candles,
+        fetch_yfinance_candles,
+        clean_ticker_for_yfinance,
+        is_likely_us_stock
+    )
+
+try:
     import timesfm
     from huggingface_hub import hf_hub_download
 
@@ -79,6 +98,8 @@ try:
 except ImportError:
     TIMESFM_AVAILABLE = False
     print("Warning: timesfm cannot be imported")
+
+MODEL_AVAILABLE = TIMESFM_AVAILABLE
 
 try:
     import MetaTrader5 as mt5
@@ -1031,7 +1052,14 @@ def fetch_mt5():
 
         df, resolved_symbol, error_msg = fetch_mt5_candles_unified(raw_symbol, canonical_tf, count)
         if df is None:
-            return jsonify({'error': error_msg}), 400
+            # Fallback to dual-source fetch_candles (yfinance for US equities / real data)
+            cand_res = fetch_candles(raw_symbol, canonical_tf, count)
+            if cand_res.df is not None and len(cand_res.df) >= 32:
+                df = cand_res.df
+                resolved_symbol = cand_res.symbol
+                error_msg = None
+            else:
+                return jsonify({'error': error_msg or f"Không thể lấy nến cho {raw_symbol}"}), 400
 
         actual_count = len(df)
         if actual_count < 520:
@@ -1354,10 +1382,13 @@ def predict():
                 summary['calibrated_total_change'] = cal_change
                 summary['calibrated_total_change_pct'] = cal_change_pct
                 summary['calibration_info'] = {
-                    'bias_pct': cal_profile['calibration_factors']['systematic_bias_pct'],
-                    'slope_gain_k': cal_profile['calibration_factors']['slope_gain_k'],
-                    'directional_accuracy_pct': cal_profile['metrics']['directional_accuracy_pct'],
-                    'bias_applied_pts': cal_res['bias_applied_pts']
+                    'bias_pct': cal_profile.get('calibration_factors', {}).get('systematic_bias_pct', cal_profile.get('metrics', {}).get('systematic_bias_pct', 0.0)),
+                    'slope_gain_k': cal_profile.get('calibration_factors', {}).get('slope_gain_k', cal_profile.get('metrics', {}).get('slope_gain_k', 1.0)),
+                    'directional_accuracy_pct': cal_profile.get('metrics', {}).get(
+                        'directional_accuracy_pct',
+                        round(float(cal_profile.get('metrics', {}).get('directional_accuracy', 0.0)) * 100, 2)
+                    ),
+                    'bias_applied_pts': cal_res.get('bias_applied_pts', 0.0)
                 }
 
         pred_df = pd.DataFrame({'close': predicted_closes})
@@ -1501,31 +1532,42 @@ def get_calibration_dataframe(
     # Priority 1: explicitly passed file_path
     if file_path and os.path.isfile(file_path):
         loaded_df, _ = load_data_file(file_path)
-        if loaded_df is not None and len(loaded_df) >= min_required:
-            return loaded_df, resolved_sym, None
+        if loaded_df is not None:
+            if len(loaded_df) >= min_required:
+                return loaded_df, resolved_sym, None
+            else:
+                return loaded_df, resolved_sym, f"Số nến không đủ mức tối thiểu. Cần ít nhất {min_required} nến (lookback {lookback} + horizon {horizon}), hiện có {len(loaded_df)} nến."
 
-    # Priority 2: Auto-fetch live history from MT5 via unified pipeline
-    if MT5_AVAILABLE:
-        df, actual_sym, err_msg = fetch_mt5_candles_unified(symbol, canonical_tf, needed_candles)
-        if df is not None and len(df) >= min_required:
-            return df, actual_sym or resolved_sym, None
+    # Priority 2: Dual-source engine (MT5 broker + yfinance real data fallback)
+    cand_res = fetch_candles(symbol, canonical_tf, needed_candles)
+    if cand_res.df is not None:
+        actual_sym = cand_res.symbol or resolved_sym
+        if len(cand_res.df) >= min_required:
+            return cand_res.df, actual_sym, None
+        else:
+            return cand_res.df, actual_sym, f"Số nến không đủ mức tối thiểu. Cần ít nhất {min_required} nến (lookback {lookback} + horizon {horizon}), hiện có {len(cand_res.df)} nến."
 
     # Priority 3: Fallback to largest local data file
     data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
     if os.path.exists(data_dir):
+        clean_s = clean_ticker_for_yfinance(symbol)
         candidates = [
             os.path.join(data_dir, f) for f in os.listdir(data_dir)
             if (f.upper().startswith(f"{symbol.upper()}_{canonical_tf.upper()}_") or
+                f.upper().startswith(f"{clean_s.upper()}_{canonical_tf.upper()}_") or
                 f.upper().startswith(f"{resolved_sym.upper()}_{canonical_tf.upper()}_")) and f.endswith('.csv')
         ]
         if candidates:
             candidates.sort(key=lambda p: os.path.getsize(p), reverse=True)
             for cand_path in candidates:
                 cand_df, _ = load_data_file(cand_path)
-                if cand_df is not None and len(cand_df) >= min_required:
-                    return cand_df, resolved_sym, None
+                if cand_df is not None:
+                    if len(cand_df) >= min_required:
+                        return cand_df, resolved_sym, None
+                    else:
+                        return cand_df, resolved_sym, f"Số nến không đủ mức tối thiểu. Cần ít nhất {min_required} nến (lookback {lookback} + horizon {horizon}), hiện có {len(cand_df)} nến."
 
-    return None, resolved_sym, f"Số nến không đủ mức tối thiểu cho {symbol} ({canonical_tf}). Cần tối thiểu {min_required} nến."
+    return None, resolved_sym, f"Không thể lấy dữ liệu nến cho {symbol}"
 
 
 def execute_calibration_with_df(
@@ -1795,8 +1837,8 @@ def run_calibration():
         if df is None:
             return jsonify({
                 "status": "error",
-                "message": err_msg or f"Không thể lấy dữ liệu nến cho {raw_sym} ({canonical_tf})"
-            }), 400
+                "message": err_msg or f"Không thể lấy dữ liệu nến cho {raw_sym}"
+            }), 422
             
         total_candles = len(df)
         min_required = lookback + horizon
@@ -1950,24 +1992,30 @@ def forecast_signal():
         horizon = int(data.get('horizon', 10))
         horizon = max(1, min(128, horizon))
         
-        # 1. Fetch live candles using unified MT5 engine with fallback
-        df = None
-        digits = 2 if ('XAU' in raw_symbol or 'BTC' in raw_symbol or 'JPY' in raw_symbol) else 4
-        resolved_sym = raw_symbol
-        
-        if MT5_AVAILABLE:
-            df, resolved_sym, _ = fetch_mt5_candles_unified(raw_symbol, canonical_tf, lookback)
-            if resolved_sym:
+        # 1. Fetch live candles using dual-source engine (MT5 + yfinance fallback)
+        res = fetch_candles(raw_symbol, canonical_tf, n_bars=max(lookback, 100))
+        df = res.df
+        resolved_sym = res.symbol
+        source = res.source
+
+        digits = 2 if ('XAU' in raw_symbol or 'BTC' in raw_symbol or 'JPY' in raw_symbol or source == 'yfinance') else 4
+        if source == 'mt5' and MT5_AVAILABLE:
+            try:
                 sym_info = mt5.symbol_info(resolved_sym)
                 if sym_info:
                     digits = sym_info.digits
-        
+            except Exception:
+                pass
+
         # Fallback to local data cache if MT5 copy_rates failed or unavailable
         if df is None or len(df) < 32:
             data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
+            clean_s = clean_ticker_for_yfinance(raw_symbol)
             candidate_files = [
                 os.path.join(data_dir, f"{raw_symbol}_{canonical_tf}_latest.csv"),
                 os.path.join(data_dir, f"{raw_symbol}_{canonical_tf}_1024.csv"),
+                os.path.join(data_dir, f"{clean_s}_{canonical_tf}_latest.csv"),
+                os.path.join(data_dir, f"{clean_s}_{canonical_tf}_1024.csv"),
                 os.path.join(data_dir, f"{raw_symbol}_{canonical_tf}_520.csv"),
                 os.path.join(data_dir, f"{resolved_sym}_{canonical_tf}_latest.csv"),
                 os.path.join(data_dir, f"{raw_symbol}_H1_latest.csv"),
@@ -1979,12 +2027,12 @@ def forecast_signal():
                     if loaded_df is not None and len(loaded_df) >= 32:
                         df = loaded_df
                         break
-        
+
         if df is None or len(df) < 32:
             return jsonify({
                 'status': 'error',
                 'error': f'Không thể lấy dữ liệu nến cho {raw_symbol} khung {canonical_tf} (cần tối thiểu 32 nến)'
-            }), 400
+            }), 422
 
         symbol = resolved_sym
         timeframe_str = canonical_tf
