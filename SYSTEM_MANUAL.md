@@ -213,5 +213,70 @@ Nhằm đảm bảo TradingAgents và Telegram Bot xử lý lỗi chính xác th
   ```
 - **HTTP 200 OK:** Đối với mọi cổ phiếu Mỹ phổ biến (`AAPL`, `NVDA`, `MSFT`, `TSLA`...), `yfinance` cung cấp đầy đủ hàng nghìn nến lịch sử giúp Walk-Forward Auto-Calibration và Signal Engine thực thi thành công 100%.
 
+---
+
+## 8. Hệ Thống Audit Log & Diagnostic Tracing (Nhật Ký Kiểm Toán & Chẩn Đoán Ngoại Lệ)
+
+### 8.1. Cơ Chế Lưu Trữ & Xoay Vòng (Rotating File Policy)
+Hệ thống Audit Log được định tuyến ghi vào file:
+```text
+logs/kronos_audit.log
+```
+- **Giới hạn xoay vòng (Log Rotation):** `maxBytes = 10MB` (10,485,760 bytes), `backupCount = 5` phiên bản (`.1` đến `.5`), đảm bảo dung lượng lưu trữ trên đĩa luôn được kiểm soát chặt chẽ $\le 60\text{MB}$.
+- **Cơ chế Đệm Hàng đợi (Asynchronous Queue Buffering):** Sử dụng `QueueHandler` đưa các log record vào hàng đợi bộ nhớ `queue.Queue(-1)` ngay lập tức (thời gian đẩy vào hàng đợi $< 0.05\text{ms}$), sau đó luồng nền `QueueListener` chịu trách nhiệm xuất ra đĩa và console, loại bỏ hoàn toàn độ trễ I/O khỏi tiến trình xử lý request.
+
+### 8.2. Định Dạng Chuẩn Hóa & Schema Dữ Liệu
+Mỗi dòng log tuân thủ cú pháp tiền tố định danh kết hợp với chuỗi JSON có cấu trúc:
+```text
+[YYYY-MM-DD HH:MM:SS] [LEVEL] [REQUEST_ID] [SYMBOL_TF] - {"request_id": "...", ...}
+```
+- **Console Terminal:** Hiển thị màu ANSI (Cyan cho Request ID UUID, Magenta cho Cặp tiền, Green/Yellow/Red cho mức độ nghiêm trọng).
+- **Cấu trúc JSON Payload chi tiết:**
+  | Trường | Kiểu dữ liệu | Ý nghĩa & Giá trị mẫu |
+  | :--- | :--- | :--- |
+  | `request_id` | `string` | UUID định danh duy nhất cho từng phiên gọi (e.g. `c195849a-6458-4e8e-a600-2234304b2322`) |
+  | `timestamp` | `string` | Thời điểm ghi nhận dạng `YYYY-MM-DD HH:MM:SS` |
+  | `endpoint` | `string` | Đường dẫn API tiếp nhận (e.g. `/api/calibrate/run`, `/api/forecast/signal`) |
+  | `symbol` | `string` | Mã tài sản chuẩn hóa (e.g. `XAUUSD`, `BTCUSD`, `AAPL`) |
+  | `timeframe` | `string` | Khung thời gian giao dịch (e.g. `H1`, `D1`, `M15`) |
+  | `input_params` | `dict` | Tham số gọi API (`lookback`, `horizon`, `step_size`, `max_windows`) |
+  | `data_source` | `string` | Nguồn dữ liệu thực tế: `'mt5'`, `'yfinance'`, `'cache'`, hoặc `'none'` |
+  | `actual_bars_fetched`| `int` | Số lượng nến thực tế kéo được từ data engine |
+  | `start_time` / `end_time` | `string` | Mốc thời gian mở nến đầu tiên và đóng nến cuối cùng trong chuỗi |
+  | `data_validation_status`| `string` | Trạng thái nến: `'Đủ'` ($\ge$ yêu cầu), `'Thiếu'` ($<$ yêu cầu), `'Rỗng'` ($=0$) |
+  | `sliding_steps` | `dict` | Thống kê số cửa sổ tính được, thời gian chạy TimesFM trung bình mỗi bước trượt |
+  | `latency_ms` | `float` | Tổng thời gian xử lý toàn bộ request tính bằng mili-giây |
+  | `status` | `string` | Trạng thái kết thúc: `'success'` hoặc `'error'` |
+  | `status_code` | `int` | Mã trạng thái HTTP phản hồi (200, 400, 409, 422, 500) |
+  | `error_code` | `string` | Mã phân loại lỗi chuẩn hóa (xem bảng chẩn đoán bên dưới) |
+  | `reason` | `string` | Nguyên nhân gây lỗi chi tiết |
+  | `suggestion` | `string` | Hướng dẫn khắc phục cụ thể cho Client / TradingAgents |
+  | `exception_details` | `dict` | Loại ngoại lệ, thông điệp lỗi, giá trị biến cục bộ (`local_vars`) và Stack Trace |
+
+### 8.3. Ma Trận Chẩn Đoán Lỗi & Phản Hồi Tức Thì
+Khi xảy ra sự cố, Kronos tự động chẩn đoán và trả về JSON phản hồi kèm mã lỗi và gợi ý xử lý:
+
+| Mã Lỗi (`error_code`) | Mã HTTP | Nguyên nhân Thường gặp | Gợi ý Khắc phục (`suggestion`) |
+| :--- | :---: | :--- | :--- |
+| `DATA_NOT_FOUND` | `422` | Ký hiệu mã không có trên MT5 và Yahoo Finance | Kiểm tra lại ký hiệu mã giao dịch trên MT5 (tiền tố #, hậu tố .us/.raw/m) hoặc kết nối mạng. |
+| `INSUFFICIENT_DATA` | `400` | Số nến kéo được ít hơn mức tối thiểu $L + H$ | Tăng số lượng nến nạp hoặc giảm lookback/horizon để phù hợp với số nến hiện có. |
+| `CALIBRATION_BUSY` | `409` | Tiến trình Walk-Forward khác đang chiếm dụng tài nguyên | Đợi tiến trình hiện tại hoàn tất trước khi kích hoạt lần chạy mới. |
+| `ZERO_DIVISION` | `500` | Mẫu số bằng 0 trong công thức tính phần trăm hoặc hồi quy OLS | Kiểm tra dữ liệu nến đầu vào có chứa giá trị 0 hoặc mức giá đứng yên hoàn toàn khiến mẫu số bằng 0. |
+| `SLICING_OUT_OF_BOUNDS`| `500` | Chỉ số cửa sổ trượt vượt ngoài giới hạn mảng nến | Giảm số lượng max_windows, giảm lookback hoặc tăng số nến lịch sử kéo về từ MT5/yfinance. |
+| `NAN_VALUE_DETECTED` | `500` | Chuỗi nến có ô trống hoặc TimesFM sinh NaN/Inf | Làm sạch dữ liệu nến bằng dropna() hoặc ffill() trước khi nạp vào mô hình TimesFM. |
+| `PYDANTIC_VALIDATION_ERROR`| `400` | Sai định dạng kiểu dữ liệu đầu vào | Kiểm tra kiểu dữ liệu của symbol (str), timeframe (str), lookback (int), horizon (int) trong request body. |
+| `MODEL_NOT_AVAILABLE` | `500` | Thư viện TimesFM chưa được cài hoặc chưa nạp checkpoint | Cài đặt thư viện timesfm và tải checkpoint PyTorch phù hợp. |
+
+### 8.4. Hướng Dẫn Tra Cứu Lỗi Dành Cho Quản Trị Viên & AI Agents
+1. **Kiểm tra theo Request ID:**
+   Khi nhận phản hồi lỗi từ API (có header `X-Request-ID` hoặc trường `request_id` trong JSON), có thể lọc ngay vết log:
+   ```powershell
+   Select-String -Path logs/kronos_audit.log -Pattern "<REQUEST_ID>"
+   ```
+2. **Xem 10 sự kiện gần nhất bằng Python Script:**
+   ```powershell
+   uv run python -c "from kronos.services.audit_logger import read_recent_audit_logs; [print(l) for l in read_recent_audit_logs(max_lines=10)]"
+   ```
+
 
 

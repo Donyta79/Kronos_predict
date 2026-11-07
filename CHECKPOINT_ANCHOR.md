@@ -13,10 +13,11 @@ Tài liệu neo giữ trạng thái hệ thống, lịch sử giải quyết l�
 | **Độ ổn định API** | :white_check_mark: HOÀN THIỆN | Xử lý lỗi chuẩn RESTful: 422 khi không tìm thấy nến, 400 khi thiếu nến, bọc try...except toàn diện |
 | **Khung thời gian (TF)** | :white_check_mark: HOÀN THIỆN | Hỗ trợ 21 timeframe (M1..MN1), nhận diện chữ hoa, chữ thường (`m15`), số (`"15"`) |
 | **Đa Tài sản (Multi-Asset)** | :white_check_mark: HOÀN THIỆN | Hỗ trợ Forex, Kim loại, Crypto và toàn bộ Cổ phiếu Mỹ (CFDs: AAPL, NVDA, MSFT, TSLA...) |
+| **Audit Log & Tracing** | :white_check_mark: HOÀN THIỆN | `kronos/services/audit_logger.py` (Rotating 10MBx5, non-blocking queue, diagnostic classification, FastAPI & Flask) |
 | **Tốc độ Walk-Forward** | :white_check_mark: TỐI ƯU HÓA | Batched Inference (Batch 10), rút ngắn 50 windows từ >2 phút xuống ~35s |
-| **Bộ Kiểm thử (Pytest)** | :white_check_mark: 100% PASS | **28/28 test cases** (Data Fetch, Unit, Integration, Headless API, Adaptive Windows) |
+| **Bộ Kiểm thử (Pytest)** | :white_check_mark: 100% PASS | **37/37 test cases** (Audit Logger, Data Fetch, Unit, Integration, Headless API, Adaptive Windows) |
 | **Dịch vụ Backend** | :white_check_mark: HOẠT ĐỘNG | Lắng nghe tại `http://0.0.0.0:7070` |
-| **Chuẩn hóa Git & .gitignore** | :white_check_mark: HOÀN THIỆN | Loại trừ nến .csv, profiles .json, checkpoints lớn, .venv; duy trì .gitkeep |
+| **Chuẩn hóa Git & .gitignore** | :white_check_mark: HOÀN THIỆN | Loại trừ nến .csv, profiles .json, checkpoints lớn, logs/*.log, .venv; duy trì .gitkeep |
 
 ---
 
@@ -57,6 +58,26 @@ Tài liệu neo giữ trạng thái hệ thống, lịch sử giải quyết l�
   3. **Bảo toàn Chu trình Giao tiếp:** Giữ nguyên 100% schema JSON đầu ra của `/api/calibrate/run` và `/api/forecast/signal` để các AI Agent không bị gãy chu trình phân tích.
   4. **Kiểm thử Toàn diện:** Bổ sung [`tests/test_data_fetch.py`](file:///d:/PROJECTS/Kronos/tests/test_data_fetch.py) (9/9 pass), nâng tổng số bài kiểm thử của dự án lên **28/28 tests PASS 100%**.
 
+### 2.4. [x] Triển khai hệ thống Audit Log & Diagnostic Tracing trên Kronos API
+- **Hiện tượng & Mục tiêu:** Cần lưu vết toàn diện chu trình xử lý nến, thông số hiệu chỉnh, thời gian phản hồi (latency), số nến kéo được và chi tiết ngoại lệ để phục vụ gỡ lỗi 422/400 ngay lập tức mà không làm chậm hiệu năng suy luận TimesFM.
+- **Giải pháp triển khai:**
+  1. **Xây dựng Module [`kronos/services/audit_logger.py`](file:///d:/PROJECTS/Kronos/kronos/services/audit_logger.py):**
+     - Thiết lập Rotating File Logger ghi vào `logs/kronos_audit.log` với `maxBytes=10MB`, `backupCount=5`.
+     - Sử dụng `QueueHandler` và `QueueListener` chạy nền để ghi log bất đồng bộ, non-blocking (độ trễ $< 0.05\text{ms}$).
+     - Định dạng kép: Console có màu ANSI nổi bật, File log lưu trữ chuỗi JSON chuẩn hóa với prefix: `[YYYY-MM-DD HH:MM:SS] [LEVEL] [REQUEST_ID] [SYMBOL_TF] - Message`.
+     - Lưu đầy đủ các trường: `request_id` (UUID), `timestamp`, `symbol`, `timeframe`, `input_params`, `data_source`, `actual_bars_fetched`, `start_time`, `end_time`, `data_validation_status` (`'Đủ'` / `'Thiếu'` / `'Rỗng'`), `sliding_steps`, `latency_ms`.
+  2. **Bộ Chẩn Đoán Lỗi & Phân Loại Ngoại Lệ Thông Minh:**
+     - Tự động bắt trọn Stack Trace và trích xuất giá trị biến cục bộ an toàn (`sanitized_locals`).
+     - Phân loại mã lỗi chuẩn hóa: `ZERO_DIVISION`, `SLICING_OUT_OF_BOUNDS`, `NAN_VALUE_DETECTED`, `INSUFFICIENT_DATA`, `DATA_NOT_FOUND`, `PYDANTIC_VALIDATION_ERROR`, `CALIBRATION_BUSY`.
+     - Bổ sung trường `error_code`, `reason`, `suggestion`, `request_id` vào toàn bộ phản hồi lỗi API.
+  3. **Tích hợp FastAPI & Flask:**
+     - Cung cấp `FastAPIAuditMiddleware` (chuẩn ASGI Middleware) tự động nhận diện/sinh `X-Request-ID` và tính toán `latency_ms`.
+     - Tích hợp hook `@app.before_request` và `@app.after_request` trên `webui/app.py` với header `X-Request-ID`.
+     - Instrument hóa lớp `WalkForwardCalibrator` để ghi nhận chi tiết thời gian suy luận TimesFM và thời gian tính từng bước trượt.
+  4. **Kiểm thử Toàn diện:**
+     - Xây dựng test suite mới [`tests/test_audit_logger.py`](file:///d:/PROJECTS/Kronos/tests/test_audit_logger.py) gồm 9 tests: rotation, non-blocking latency, validation status, diagnostic error capture, FastAPI middleware, và Flask integration endpoints.
+     - Toàn bộ test suite dự án đạt **37/37 tests PASS 100%**.
+
 ---
 
 ## 3. Kế hoạch Phát triển Tiếp theo (Backend TO-DO List)
@@ -85,9 +106,9 @@ uv run python webui/app.py
 
 ### 4.2. Chạy Toàn bộ Suite Kiểm thử (Pytest)
 ```powershell
-uv run pytest tests/test_calibration.py tests/test_data_fetch.py tests/test_headless_flow.py tests/test_mt5_selector.py tests/test_plotly_serialization.py -v
+uv run pytest tests/test_calibration.py tests/test_data_fetch.py tests/test_headless_flow.py tests/test_mt5_selector.py tests/test_plotly_serialization.py tests/test_audit_logger.py -v
 ```
-> Kết quả kỳ vọng: `28 passed in ~40s`.
+> Kết quả kỳ vọng: `37 passed in ~31s`.
 
 ### 4.3. Mẫu Gọi API dành cho External Agents (Telegram Bot / TradingAgents)
 

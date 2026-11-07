@@ -12,14 +12,24 @@ d:\PROJECTS\Kronos\
 ├── SYSTEM_MANUAL.md                 # Sổ tay thông số kỹ thuật & thuật toán định lượng
 ├── CHECKPOINT_ANCHOR.md             # Báo cáo mốc kiểm soát, trạng thái & kế hoạch TO-DO
 │
+├── kronos/                          # Gói dịch vụ cốt lõi Kronos Core Services
+│   └── services/
+│       ├── __init__.py
+│       └── audit_logger.py          # Hệ thống Audit Log, Diagnostic Tracing & FastAPI Middleware
+│
 ├── webui/                           # Backend Flask Core & Giao diện Điều khiển
 │   ├── app.py                       # HTTP Flask Server (Port 7070), Quản lý Session MT5, Signal API
 │   ├── data_engine.py               # Dual-Source Market Data Engine (MT5 Broker + yfinance Real Data Fallback)
 │   ├── calibration.py               # Engine Walk-Forward Rolling Backtesting & Hiệu chỉnh sai số (mu, k)
+│   ├── audit_logger.py              # Mirror re-export từ kronos.services.audit_logger
 │   ├── run.py                       # CLI Runner & Entry point
 │   ├── templates/
 │   │   └── index.html               # Frontend HTML5/JS Dashboard (Plotly, Full-screen Fluid Layout)
 │   └── prediction_results/          # Bộ nhớ đệm kết quả dự báo cục bộ
+│
+├── logs/                            # Thư mục lưu trữ nhật ký Audit & Vết chẩn đoán
+│   ├── .gitkeep                     # Giữ khung thư mục logs trên Git
+│   └── kronos_audit.log             # Rotating File Log (10MB x 5 backups, JSON structured)
 │
 ├── data/                            # Kho Dữ liệu & Hồ sơ Hiệu chỉnh
 │   ├── profiles/                    # Metadata profiles (.json) lưu tham số Bias (mu), Gain (k), Metrics
@@ -29,6 +39,7 @@ d:\PROJECTS\Kronos\
 │   └── *.csv                        # Bộ nhớ đệm nến OHLCV xuất từ MT5 Terminal & yfinance
 │
 ├── tests/                           # Hệ thống Kiểm thử Tự động (Pytest)
+│   ├── test_audit_logger.py         # Tests: Audit logging, non-blocking queue, rotation, diagnostics, FastAPI
 │   ├── test_data_fetch.py           # Unit & Integration tests: Dual-source MT5 + yfinance fallback, Cổ phiếu Mỹ
 │   ├── test_calibration.py          # Unit tests: Thuật toán Walk-Forward, OLS, Phân vị lỗi
 │   ├── test_headless_flow.py        # Integration tests: Check profile, Run calibration, Signal API
@@ -69,7 +80,19 @@ d:\PROJECTS\Kronos\
   - $\mu_{\text{bias}}$ (Systematic Bias): Đo lường thiên lệch dự báo (đoán già hay đoán non).
   - $k$ (Dynamic Slope Gain): Hệ số hồi quy OLS co giãn biên độ dao động, giới hạn an toàn trong khoảng $[0.1, 3.5]$.
   - Dải biên phân vị thực nghiệm ($p_{05}, p_{95}$): Dùng xây dựng dải tin cậy 90% (Empirical Quantile Bounds).
+- **Tích hợp Diagnostic Tracer:** Hỗ trợ tham số `tracer` ghi nhận chi tiết thời gian suy luận TimesFM và thời gian tính toán từng bước trượt (sliding step timing).
 - **Quản lý Profile Metadata:** Lưu trữ và nạp thông số hiệu chỉnh theo chuẩn JSON vào `data/profiles/`.
+
+### 2.4. [`kronos/services/audit_logger.py`](file:///d:/PROJECTS/Kronos/kronos/services/audit_logger.py) - Hệ thống Audit Log & Diagnostic Tracing
+- **Bộ ghi Xoay vòng Chuẩn hóa (Rotating File Logger):** Ghi toàn bộ vết kiểm toán vào `logs/kronos_audit.log` với giới hạn xoay vòng `maxBytes=10MB`, `backupCount=5`.
+- **Cơ chế Đệm Bất đồng bộ (Non-blocking Queue Buffering):** Sử dụng `QueueHandler` và `QueueListener` chạy trên luồng nền daemon, đảm bảo độ trễ ghi log $<0.05\text{ms}$ và không làm suy giảm hiệu năng API.
+- **Chuẩn hóa Định dạng Kép (Console màu + JSON Structured File):**
+  - Prefix tiêu chuẩn: `[YYYY-MM-DD HH:MM:SS] [LEVEL] [REQUEST_ID] [SYMBOL_TF] - Message`.
+  - Console Terminal: Định dạng màu ANSI (Cyan cho Request ID, Magenta cho Cặp tiền, Green/Yellow/Red cho Severity).
+  - File Log: Message là chuỗi JSON có cấu trúc đầy đủ: `request_id`, `timestamp`, `symbol`, `timeframe`, `input_params`, `data_source`, `actual_bars_fetched`, `start_time`, `end_time`, `data_validation_status` (`'Đủ'` / `'Thiếu'` / `'Rỗng'`), `sliding_steps`, `latency_ms`.
+- **Phân loại Ngoại lệ Thông minh (Smart Error Classifier):** Bắt trọn stack trace, giá trị biến cục bộ (sanitized local vars) và ánh xạ mã lỗi chuẩn hóa (`ZERO_DIVISION`, `SLICING_OUT_OF_BOUNDS`, `NAN_VALUE_DETECTED`, `INSUFFICIENT_DATA`, `DATA_NOT_FOUND`, `PYDANTIC_VALIDATION_ERROR`) kèm `reason` và `suggestion` khắc phục.
+- **FastAPI Logging Middleware (`FastAPIAuditMiddleware`):** Lớp ASGI Middleware tương thích hoàn toàn với FastAPI / Starlette, tự động sinh/nhận `X-Request-ID`, đo lường `latency_ms` và ghi audit event.
+- **Flask Request Hooks (`webui/app.py`):** Tự động gán `g.request_id` cho mọi request và trả về header `X-Request-ID`.
 
 ---
 
@@ -177,11 +200,12 @@ Hệ thống quản lý phiên bản Git được cấu hình theo nguyên tắc
 
 | Phân loại | Trạng thái Git | Chi tiết Quy tắc Loại trừ trong `.gitignore` | Mục đích & Lý do |
 | :--- | :---: | :--- | :--- |
-| **Mã nguồn Backend** | `Tracked` | `webui/app.py`, `webui/data_engine.py`, `webui/calibration.py`, `webui/run.py` | Mã nguồn điều khiển Flask, nạp nến kép & thuật toán OLS |
+| **Mã nguồn Backend** | `Tracked` | `kronos/services/audit_logger.py`, `webui/app.py`, `webui/data_engine.py`, `webui/calibration.py`, `webui/audit_logger.py` | Core audit tracing, Flask server, nạp nến kép & thuật toán OLS |
 | **Giao diện & Assets** | `Tracked` | `webui/templates/index.html` | Bảng điều khiển Trading Pro & Plotly Chart |
-| **Test Suite** | `Tracked` | `tests/*.py` (`test_data_fetch.py`, `test_calibration.py`, `test_headless_flow.py`, `test_mt5_selector.py`...) | Toàn bộ bài kiểm thử tự động (**28/28 tests PASS 100%**) |
+| **Test Suite** | `Tracked` | `tests/*.py` (`test_audit_logger.py`, `test_data_fetch.py`, `test_calibration.py`, `test_headless_flow.py`...) | Toàn bộ bài kiểm thử tự động (**37/37 tests PASS 100%**) |
 | **Tài liệu Neo Tri thức** | `Tracked` | `CODE_MAP.md`, `SYSTEM_MANUAL.md`, `CHECKPOINT_ANCHOR.md` | Neo ngữ cảnh kiến trúc hệ thống |
-| **Cấu trúc Thư mục Data** | `Tracked` | `data/profiles/.gitkeep`, `data/calibration/.gitkeep` | Giữ khung thư mục data trên repo |
+| **Cấu trúc Thư mục Data & Logs** | `Tracked` | `data/profiles/.gitkeep`, `data/calibration/.gitkeep`, `logs/.gitkeep` | Giữ khung thư mục data và logs trên repo |
+| **Nhật ký Audit Log** | `Ignored` | `logs/*.log`, `*.log` | File log sinh động trong quá trình chạy runtime, tự động xoay vòng |
 | **Dữ liệu Nến MT5 & yfinance** | `Ignored` | `data/*.csv`, `data/*.parquet`, `data/*.feather` | Tránh đẩy file nến nặng hàng trăm MB lên git |
 | **Hồ sơ JSON Hiệu chỉnh** | `Ignored` | `data/profiles/*.json`, `data/calibration/*.json` | File metadata sinh tự động khi chạy runtime |
 | **Trọng số & Checkpoint AI** | `Ignored` | `*.ckpt`, `*.pt`, `*.bin`, `*.safetensors`, `checkpoints/` | Tải động qua Hugging Face Hub, không lưu git |

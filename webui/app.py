@@ -4,7 +4,7 @@ import numpy as np
 import json
 import plotly.graph_objects as go
 import plotly.utils
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, g
 from flask_cors import CORS
 import sys
 import warnings
@@ -12,11 +12,27 @@ import datetime
 import threading
 import atexit
 import time
+import uuid
 from typing import Optional, Callable, Dict, Any, Tuple, List
 warnings.filterwarnings('ignore')
 
 # Add project root directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+try:
+    from kronos.services.audit_logger import (
+        AuditLogger,
+        AuditTracer,
+        get_audit_logger,
+        classify_and_capture_error
+    )
+except ImportError:
+    from webui.audit_logger import (
+        AuditLogger,
+        AuditTracer,
+        get_audit_logger,
+        classify_and_capture_error
+    )
 
 try:
     from webui.calibration import (
@@ -122,10 +138,19 @@ app.config['JSON_AS_ASCII'] = False
 if hasattr(app, 'json'):
     app.json.ensure_ascii = False
 
+@app.before_request
+def _before_request_audit():
+    req_id = request.headers.get('X-Request-ID') or str(uuid.uuid4())
+    g.request_id = req_id
+    g.request_start_time = time.time()
+
 @app.after_request
 def add_charset(response):
     if response.mimetype in ['application/json', 'text/html']:
         response.headers['Content-Type'] = f"{response.mimetype}; charset=utf-8"
+    req_id = getattr(g, 'request_id', None)
+    if req_id:
+        response.headers['X-Request-ID'] = req_id
     return response
 
 # Global variables to store TimesFM model and data
@@ -1533,6 +1558,7 @@ def get_calibration_dataframe(
     if file_path and os.path.isfile(file_path):
         loaded_df, _ = load_data_file(file_path)
         if loaded_df is not None:
+            loaded_df.attrs['source'] = 'file'
             if len(loaded_df) >= min_required:
                 return loaded_df, resolved_sym, None
             else:
@@ -1541,6 +1567,7 @@ def get_calibration_dataframe(
     # Priority 2: Dual-source engine (MT5 broker + yfinance real data fallback)
     cand_res = fetch_candles(symbol, canonical_tf, needed_candles)
     if cand_res.df is not None:
+        cand_res.df.attrs['source'] = cand_res.source
         actual_sym = cand_res.symbol or resolved_sym
         if len(cand_res.df) >= min_required:
             return cand_res.df, actual_sym, None
@@ -1562,6 +1589,7 @@ def get_calibration_dataframe(
             for cand_path in candidates:
                 cand_df, _ = load_data_file(cand_path)
                 if cand_df is not None:
+                    cand_df.attrs['source'] = 'cache'
                     if len(cand_df) >= min_required:
                         return cand_df, resolved_sym, None
                     else:
@@ -1578,7 +1606,8 @@ def execute_calibration_with_df(
     horizon: int,
     step_size: int,
     actual_windows: int,
-    progress_callback: Optional[Callable] = None
+    progress_callback: Optional[Callable] = None,
+    tracer: Optional[Any] = None
 ) -> Tuple[Dict[str, Any], str]:
     """
     Executes Walk-Forward Calibration using an already loaded/fetched DataFrame,
@@ -1628,7 +1657,8 @@ def execute_calibration_with_df(
     profile = calibrator.run(
         batch_predictor_fn=timesfm_batch_predictor,
         batch_size=10,
-        progress_callback=progress_callback
+        progress_callback=progress_callback,
+        tracer=tracer
     )
     saved_file = save_calibration_profile(profile, clean_sym, clean_tf, lb, hz, st, win_cnt)
     profile['file_path'] = saved_file
@@ -1690,7 +1720,7 @@ def execute_calibration(
     )
 
 
-def _run_calibration_thread_with_df(df, symbol, timeframe, lookback, horizon, step_size, actual_windows):
+def _run_calibration_thread_with_df(df, symbol, timeframe, lookback, horizon, step_size, actual_windows, tracer=None):
     global calibration_state
     try:
         def progress_cb(cur, total, pct, eta, msg):
@@ -1709,7 +1739,8 @@ def _run_calibration_thread_with_df(df, symbol, timeframe, lookback, horizon, st
             horizon=horizon,
             step_size=step_size,
             actual_windows=actual_windows,
-            progress_callback=progress_cb
+            progress_callback=progress_cb,
+            tracer=tracer
         )
 
         with calibration_lock:
@@ -1720,9 +1751,19 @@ def _run_calibration_thread_with_df(df, symbol, timeframe, lookback, horizon, st
             calibration_state['message'] = f"Hoàn tất hiệu chỉnh! Directional Acc: {profile['metrics'].get('directional_accuracy_pct', 0)}%, Bias: {profile['metrics'].get('systematic_bias_pct', 0)}%, k: {profile['metrics'].get('slope_gain_k', 1.0)}x"
             calibration_state['error'] = None
 
+        if tracer:
+            tracer.finish(status_code=200, summary={
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "actual_windows": actual_windows,
+                "file_path": saved_file
+            })
+
     except Exception as e:
         import traceback
         traceback.print_exc()
+        if tracer:
+            tracer.record_error(exc=e, local_vars=locals(), status_code=500)
         with calibration_lock:
             calibration_state['is_running'] = False
             calibration_state['error'] = str(e)
@@ -1796,6 +1837,8 @@ def run_calibration():
     AND synchronous headless execution (default, or when sync=true/wait=true for Telegram Bot / TradingAgents).
     """
     global calibration_state
+    req_id = getattr(g, 'request_id', None) or str(uuid.uuid4())
+    tracer = AuditTracer(endpoint="/api/calibrate/run", request_id=req_id)
     try:
         data = request.get_json(force=True, silent=True) or {}
         
@@ -1823,6 +1866,17 @@ def run_calibration():
         is_async = bool(data.get('async', False))
         is_sync = bool(data.get('sync', False) or data.get('wait', False) or not is_async)
 
+        tracer.set_params(
+            symbol=raw_sym,
+            timeframe=canonical_tf,
+            lookback=lookback,
+            horizon=horizon,
+            step_size=step_size,
+            max_windows=max_windows,
+            is_sync=is_sync,
+            is_async=is_async
+        )
+
         # 2. Fetch data via unified pipeline
         df, resolved_sym, err_msg = get_calibration_dataframe(
             symbol=raw_sym,
@@ -1834,18 +1888,46 @@ def run_calibration():
             file_path=file_path
         )
         
+        data_source = getattr(df, 'attrs', {}).get('source', 'none') if df is not None else 'none'
+        min_required = lookback + horizon
+        tracer.record_data_fetch(df=df, source=data_source, min_required=min_required)
+
         if df is None:
+            diag = tracer.record_error(
+                exc=err_msg or f"Không thể lấy dữ liệu nến cho {raw_sym}",
+                error_code="DATA_NOT_FOUND",
+                reason=err_msg or f"Không thể lấy dữ liệu nến cho {raw_sym}",
+                suggestion="Kiểm tra lại ký hiệu mã giao dịch trên MT5 (hoặc broker) và kết nối mạng.",
+                status_code=422,
+                local_vars=locals()
+            )
             return jsonify({
                 "status": "error",
-                "message": err_msg or f"Không thể lấy dữ liệu nến cho {raw_sym}"
+                "message": err_msg or f"Không thể lấy dữ liệu nến cho {raw_sym}",
+                "error_code": diag["error_code"],
+                "reason": diag["reason"],
+                "suggestion": diag["suggestion"],
+                "request_id": tracer.request_id
             }), 422
             
         total_candles = len(df)
-        min_required = lookback + horizon
         if total_candles < min_required:
+            msg = f"Số nến không đủ mức tối thiểu. Cần ít nhất {min_required} nến (lookback {lookback} + horizon {horizon}), hiện có {total_candles} nến."
+            diag = tracer.record_error(
+                exc=msg,
+                error_code="INSUFFICIENT_DATA",
+                reason=msg,
+                suggestion="Tăng số lượng nến nạp hoặc giảm lookback/horizon để phù hợp với số nến hiện có.",
+                status_code=400,
+                local_vars=locals()
+            )
             return jsonify({
                 "status": "error",
-                "message": f"Số nến không đủ mức tối thiểu. Cần ít nhất {min_required} nến (lookback {lookback} + horizon {horizon}), hiện có {total_candles} nến."
+                "message": msg,
+                "error_code": diag["error_code"],
+                "reason": diag["reason"],
+                "suggestion": diag["suggestion"],
+                "request_id": tracer.request_id
             }), 400
             
         needed_candles = lookback + (max_windows * step_size) + horizon
@@ -1864,7 +1946,8 @@ def run_calibration():
                 lookback=lookback,
                 horizon=horizon,
                 step_size=step_size,
-                actual_windows=actual_windows
+                actual_windows=actual_windows,
+                tracer=tracer
             )
             
             # Update global state so status endpoint reflects completion
@@ -1877,6 +1960,13 @@ def run_calibration():
                 calibration_state['message'] = f"Hoàn tất hiệu chỉnh {resolved_sym} ({canonical_tf})"
                 calibration_state['error'] = None
 
+            tracer.finish(status_code=200, summary={
+                "symbol": resolved_sym,
+                "timeframe": canonical_tf,
+                "actual_windows": actual_windows,
+                "file_path": saved_file
+            })
+
             return jsonify({
                 'status': 'success',
                 'success': True,
@@ -1885,16 +1975,29 @@ def run_calibration():
                 'timeframe': canonical_tf,
                 'actual_windows': actual_windows,
                 'file_path': saved_file,
-                'profile': profile
+                'profile': profile,
+                'request_id': tracer.request_id
             }), 200
 
         # Asynchronous Execution for WebUI
         with calibration_lock:
             if calibration_state['is_running']:
+                diag = tracer.record_error(
+                    exc="Tiến trình Walk-Forward Calibration đang chạy. Vui lòng đợi hoàn tất.",
+                    error_code="CALIBRATION_BUSY",
+                    reason="Tiến trình Walk-Forward Calibration đang chạy. Vui lòng đợi hoàn tất.",
+                    suggestion="Đợi tiến trình hiện tại hoàn tất trước khi kích hoạt lần chạy mới.",
+                    status_code=409,
+                    local_vars=locals()
+                )
                 return jsonify({
                     'status': 'busy',
                     'success': False,
-                    'message': 'Tiến trình Walk-Forward Calibration đang chạy. Vui lòng đợi hoàn tất.'
+                    'message': 'Tiến trình Walk-Forward Calibration đang chạy. Vui lòng đợi hoàn tất.',
+                    'error_code': diag["error_code"],
+                    'reason': diag["reason"],
+                    'suggestion': diag["suggestion"],
+                    'request_id': tracer.request_id
                 }), 409
 
             calibration_state['is_running'] = True
@@ -1910,10 +2013,17 @@ def run_calibration():
 
         worker_thread = threading.Thread(
             target=_run_calibration_thread_with_df,
-            args=(df, resolved_sym, canonical_tf, lookback, horizon, step_size, actual_windows),
+            args=(df, resolved_sym, canonical_tf, lookback, horizon, step_size, actual_windows, tracer),
             daemon=True
         )
         worker_thread.start()
+
+        tracer.finish(status_code=200, summary={
+            "symbol": resolved_sym,
+            "timeframe": canonical_tf,
+            "actual_windows": actual_windows,
+            "mode": "async_started"
+        })
 
         return jsonify({
             'status': 'started',
@@ -1921,15 +2031,25 @@ def run_calibration():
             'message': f"Đã bắt đầu tiến trình Walk-Forward Calibration cho {resolved_sym} ({canonical_tf})",
             'symbol': resolved_sym,
             'timeframe': canonical_tf,
-            'actual_windows': actual_windows
+            'actual_windows': actual_windows,
+            'request_id': tracer.request_id
         }), 200
 
     except Exception as e:
         import traceback
         traceback.print_exc()
+        diag = tracer.record_error(
+            exc=e,
+            local_vars=locals(),
+            status_code=500
+        )
         return jsonify({
             "status": "error",
-            "message": f"Calibration failed: {str(e)}"
+            "message": f"Calibration failed: {str(e)}",
+            "error_code": diag["error_code"],
+            "reason": diag["reason"],
+            "suggestion": diag["suggestion"],
+            "request_id": tracer.request_id
         }), 500
 
 
@@ -1982,6 +2102,8 @@ def forecast_signal():
     Built for external AI Trading Agents and automated decision services.
     """
     global tfm
+    req_id = getattr(g, 'request_id', None) or str(uuid.uuid4())
+    tracer = AuditTracer(endpoint="/api/forecast/signal", request_id=req_id)
     try:
         data = request.get_json(force=True, silent=True) or {}
         raw_symbol = str(data.get('symbol', 'XAUUSD')).strip().upper() or 'XAUUSD'
@@ -1991,12 +2113,21 @@ def forecast_signal():
         lookback = max(32, min(1024, lookback))
         horizon = int(data.get('horizon', 10))
         horizon = max(1, min(128, horizon))
+
+        tracer.set_params(
+            symbol=raw_symbol,
+            timeframe=canonical_tf,
+            lookback=lookback,
+            horizon=horizon
+        )
         
         # 1. Fetch live candles using dual-source engine (MT5 + yfinance fallback)
         res = fetch_candles(raw_symbol, canonical_tf, n_bars=max(lookback, 100))
         df = res.df
         resolved_sym = res.symbol
         source = res.source
+
+        tracer.record_data_fetch(df=df, source=source, min_required=32)
 
         digits = 2 if ('XAU' in raw_symbol or 'BTC' in raw_symbol or 'JPY' in raw_symbol or source == 'yfinance') else 4
         if source == 'mt5' and MT5_AVAILABLE:
@@ -2026,12 +2157,28 @@ def forecast_signal():
                     loaded_df, _ = load_data_file(c_path)
                     if loaded_df is not None and len(loaded_df) >= 32:
                         df = loaded_df
+                        source = 'cache'
+                        tracer.record_data_fetch(df=df, source=source, min_required=32)
                         break
 
         if df is None or len(df) < 32:
+            msg = f'Không thể lấy dữ liệu nến cho {raw_symbol} khung {canonical_tf} (cần tối thiểu 32 nến)'
+            diag = tracer.record_error(
+                exc=msg,
+                error_code="DATA_NOT_FOUND",
+                reason=msg,
+                suggestion="Kiểm tra lại ký hiệu mã giao dịch trên MT5 (hoặc broker) và kết nối mạng.",
+                status_code=422,
+                local_vars=locals()
+            )
             return jsonify({
                 'status': 'error',
-                'error': f'Không thể lấy dữ liệu nến cho {raw_symbol} khung {canonical_tf} (cần tối thiểu 32 nến)'
+                'error': msg,
+                'message': msg,
+                'error_code': diag["error_code"],
+                'reason': diag["reason"],
+                'suggestion': diag["suggestion"],
+                'request_id': tracer.request_id
             }), 422
 
         symbol = resolved_sym
@@ -2040,7 +2187,23 @@ def forecast_signal():
         # 2. Prepare inputs and run TimesFM 2.0 inference
         if tfm is None:
             if not TIMESFM_AVAILABLE:
-                return jsonify({'status': 'error', 'error': 'TimesFM model library not available'}), 500
+                diag = tracer.record_error(
+                    exc="TimesFM model library not available",
+                    error_code="MODEL_NOT_AVAILABLE",
+                    reason="TimesFM model library not available",
+                    suggestion="Cài đặt thư viện timesfm và tải checkpoint PyTorch phù hợp.",
+                    status_code=500,
+                    local_vars=locals()
+                )
+                return jsonify({
+                    'status': 'error',
+                    'error': 'TimesFM model library not available',
+                    'message': 'TimesFM model library not available',
+                    'error_code': diag["error_code"],
+                    'reason': diag["reason"],
+                    'suggestion': diag["suggestion"],
+                    'request_id': tracer.request_id
+                }), 500
             ensure_timesfm_loaded()
             
         used_lookback = min(lookback, len(df))
@@ -2168,6 +2331,14 @@ def forecast_signal():
             suggested_sl = current_price - delta_sl
             
         actual_rrr = round(abs(suggested_tp - current_price) / max(1e-6, abs(current_price - suggested_sl)), 2)
+
+        tracer.finish(status_code=200, summary={
+            'symbol': symbol,
+            'timeframe': timeframe_str,
+            'action': action,
+            'slope_pct_per_bar': round(slope_pct_per_bar, 4),
+            'snr': round(snr, 2)
+        })
         
         return jsonify({
             'status': 'success',
@@ -2189,11 +2360,27 @@ def forecast_signal():
                 'suggested_tp': round(suggested_tp, digits),
                 'risk_reward_ratio': actual_rrr
             },
-            'calibration': calibration_meta
+            'calibration': calibration_meta,
+            'request_id': tracer.request_id
         })
         
     except Exception as e:
-        return jsonify({'status': 'error', 'error': f'Forecast signal failed: {str(e)}'}), 500
+        import traceback
+        traceback.print_exc()
+        diag = tracer.record_error(
+            exc=e,
+            local_vars=locals(),
+            status_code=500
+        )
+        return jsonify({
+            'status': 'error',
+            'error': f'Forecast signal failed: {str(e)}',
+            'message': f'Forecast signal failed: {str(e)}',
+            'error_code': diag["error_code"],
+            'reason': diag["reason"],
+            'suggestion': diag["suggestion"],
+            'request_id': tracer.request_id
+        }), 500
 
 if __name__ == '__main__':
     print("Starting TimesFM Web UI...")

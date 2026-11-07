@@ -73,7 +73,8 @@ class WalkForwardCalibrator:
         predictor_fn: Optional[Callable[[np.ndarray, int], np.ndarray]] = None,
         progress_callback: Optional[Callable[[int, int, float, float, str], None]] = None,
         batch_predictor_fn: Optional[Callable[[List[np.ndarray], int], List[np.ndarray]]] = None,
-        batch_size: int = 10
+        batch_size: int = 10,
+        tracer: Optional[Any] = None
     ) -> Dict[str, Any]:
         """
         Execute walk-forward rolling backtesting loop.
@@ -108,18 +109,23 @@ class WalkForwardCalibrator:
 
         start_time = time.time()
         effective_batch_size = max(1, batch_size) if batch_predictor_fn else 1
+        total_pred_time_ms = 0.0
 
         for b_start in range(0, total_steps, effective_batch_size):
             b_end = min(b_start + effective_batch_size, total_steps)
             b_indices = indices[b_start:b_end]
 
             batch_histories = [closes[s_idx - self.lookback_len : s_idx] for s_idx in b_indices]
+            t_pred_start = time.time()
             if batch_predictor_fn is not None:
                 batch_preds = batch_predictor_fn(batch_histories, self.horizon_len)
             else:
                 batch_preds = [predictor_fn(h, self.horizon_len) for h in batch_histories]
+            pred_dur_ms = (time.time() - t_pred_start) * 1000.0
+            total_pred_time_ms += pred_dur_ms
 
             for i_sub, split_idx in enumerate(b_indices):
+                step_calc_start = time.time()
                 idx_step = b_start + i_sub
                 step_num = idx_step + 1
 
@@ -192,6 +198,22 @@ class WalkForwardCalibrator:
                 if progress_callback:
                     msg = f"Đang kiểm thử đoạn {step_num}/{total_steps} (Mốc nến {split_idx})..."
                     progress_callback(step_num, total_steps, pct_complete, eta_seconds, msg)
+
+                if tracer:
+                    calc_dur_ms = (time.time() - step_calc_start) * 1000.0
+                    per_pred_ms = pred_dur_ms / max(1, len(b_indices))
+                    tracer.record_sliding_step(
+                        step_idx=step_num,
+                        total_steps=total_steps,
+                        step_time_ms=calc_dur_ms + per_pred_ms,
+                        timesfm_time_ms=per_pred_ms
+                    )
+
+        if tracer:
+            tracer.finalize_calibration_steps(
+                actual_windows=total_steps,
+                timesfm_total_ms=total_pred_time_ms
+            )
 
         # 5. Global statistical aggregation
         mae = float(np.mean(all_abs_errors)) if all_abs_errors else 0.0
