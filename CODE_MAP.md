@@ -15,12 +15,14 @@ d:\PROJECTS\Kronos\
 ├── kronos/                          # Gói dịch vụ cốt lõi Kronos Core Services
 │   └── services/
 │       ├── __init__.py
-│       └── audit_logger.py          # Hệ thống Audit Log, Diagnostic Tracing & FastAPI Middleware
+│       ├── audit_logger.py          # Hệ thống Audit Log, Diagnostic Tracing & FastAPI Middleware
+│       └── calibrate_service.py     # Động cơ Thích ứng Dữ liệu 3 Cấp độ & Bảo vệ Khung Tuần W1
 │
 ├── webui/                           # Backend Flask Core & Giao diện Điều khiển
 │   ├── app.py                       # HTTP Flask Server (Port 7070), Quản lý Session MT5, Signal API
 │   ├── data_engine.py               # Dual-Source Market Data Engine (MT5 Broker + yfinance Real Data Fallback)
 │   ├── calibration.py               # Engine Walk-Forward Rolling Backtesting & Hiệu chỉnh sai số (mu, k)
+│   ├── calibrate_service.py         # Mirror re-export từ kronos.services.calibrate_service
 │   ├── audit_logger.py              # Mirror re-export từ kronos.services.audit_logger
 │   ├── run.py                       # CLI Runner & Entry point
 │   ├── templates/
@@ -39,6 +41,7 @@ d:\PROJECTS\Kronos\
 │   └── *.csv                        # Bộ nhớ đệm nến OHLCV xuất từ MT5 Terminal & yfinance
 │
 ├── tests/                           # Hệ thống Kiểm thử Tự động (Pytest)
+│   ├── test_adaptive_calibration.py # Tests: 3 Kịch bản Thích ứng W1, Zero-division, Timeout 30s, Sanitize NaN/Inf
 │   ├── test_audit_logger.py         # Tests: Audit logging, non-blocking queue, rotation, diagnostics, FastAPI
 │   ├── test_data_fetch.py           # Unit & Integration tests: Dual-source MT5 + yfinance fallback, Cổ phiếu Mỹ
 │   ├── test_calibration.py          # Unit tests: Thuật toán Walk-Forward, OLS, Phân vị lỗi
@@ -93,6 +96,19 @@ d:\PROJECTS\Kronos\
 - **Phân loại Ngoại lệ Thông minh (Smart Error Classifier):** Bắt trọn stack trace, giá trị biến cục bộ (sanitized local vars) và ánh xạ mã lỗi chuẩn hóa (`ZERO_DIVISION`, `SLICING_OUT_OF_BOUNDS`, `NAN_VALUE_DETECTED`, `INSUFFICIENT_DATA`, `DATA_NOT_FOUND`, `PYDANTIC_VALIDATION_ERROR`) kèm `reason` và `suggestion` khắc phục.
 - **FastAPI Logging Middleware (`FastAPIAuditMiddleware`):** Lớp ASGI Middleware tương thích hoàn toàn với FastAPI / Starlette, tự động sinh/nhận `X-Request-ID`, đo lường `latency_ms` và ghi audit event.
 - **Flask Request Hooks (`webui/app.py`):** Tự động gán `g.request_id` cho mọi request và trả về header `X-Request-ID`.
+
+### 2.5. [`kronos/services/calibrate_service.py`](file:///d:/PROJECTS/Kronos/kronos/services/calibrate_service.py) - Động cơ Thích ứng Dữ liệu 3 Cấp độ & Bảo vệ Khung Tuần W1
+- **Nhận diện Khung Tuần Linh hoạt (`is_weekly_timeframe`):** Nhận diện các biến thể của khung tuần (`W1`, `1WK`, `W`, `WEEKLY`).
+- **Thuật toán Hoạch định Thích ứng 3 Cấp độ (`determine_adaptive_calibration_plan`):**
+  - **Kịch bản 1 (Đủ dữ liệu - $N \ge \text{needed}$):** Giữ nguyên tham số mặc định (`ADAPTIVE_MODE = "DEFAULT"`).
+  - **Kịch bản 2 (Thiếu dữ liệu nhẹ - $N \ge 150$ trên W1):** Tự động co giãn tham số tối ưu:
+    $$W_{\text{adj}} = \max(5, \min(W, 15)), \quad S_{\text{adj}} = \max(5, \lfloor(N \times 0.3) / W_{\text{adj}}\rfloor), \quad L_{\text{adj}} = N - (W_{\text{adj}} \times S_{\text{adj}}) - H - 5$$
+    Ghi log audit: `[ADAPTIVE-CALIB] Symbol {symbol} W1 has {N} bars. Scaled down to lookback={L_adj}, windows={W_adj}, step={S_adj}`. Trả về `ADAPTED_SUCCESS` và thông báo rõ ràng cho Agent.
+  - **Kịch bản 3 (Dữ liệu quá ít - $N < 150$ trên W1):** Không ép mô hình chạy, trả về **HTTP 200** với status `INSUFFICIENT_DATA`, `min_required: 150`, và `recommendation` chuyển sang khung D1.
+- **Bảo vệ Toán học & An toàn Runtime:**
+  - Bổ sung $\epsilon = 10^{-7}$ chống `ZeroDivisionError` và clip tỷ lệ tương đối trong $[-10.0, 10.0]$.
+  - Quét và sanitize toàn bộ mảng `delta_actuals`, `delta_preds`, `calibrated_arr` qua `np.nan_to_num()`.
+  - Giới hạn thời gian chạy tối đa 30 giây (`timeout_seconds = 30.0`), tự động ngắt sớm và gắn cờ `partial_calibration = True`.
 
 ---
 
@@ -200,9 +216,9 @@ Hệ thống quản lý phiên bản Git được cấu hình theo nguyên tắc
 
 | Phân loại | Trạng thái Git | Chi tiết Quy tắc Loại trừ trong `.gitignore` | Mục đích & Lý do |
 | :--- | :---: | :--- | :--- |
-| **Mã nguồn Backend** | `Tracked` | `kronos/services/audit_logger.py`, `webui/app.py`, `webui/data_engine.py`, `webui/calibration.py`, `webui/audit_logger.py` | Core audit tracing, Flask server, nạp nến kép & thuật toán OLS |
+| **Mã nguồn Backend** | `Tracked` | `kronos/services/audit_logger.py`, `kronos/services/calibrate_service.py`, `webui/app.py`, `webui/data_engine.py`, `webui/calibration.py`, `webui/calibrate_service.py`, `webui/audit_logger.py` | Core audit tracing, 3-tier calibration engine, Flask server, nạp nến kép & thuật toán OLS |
 | **Giao diện & Assets** | `Tracked` | `webui/templates/index.html` | Bảng điều khiển Trading Pro & Plotly Chart |
-| **Test Suite** | `Tracked` | `tests/*.py` (`test_audit_logger.py`, `test_data_fetch.py`, `test_calibration.py`, `test_headless_flow.py`...) | Toàn bộ bài kiểm thử tự động (**37/37 tests PASS 100%**) |
+| **Test Suite** | `Tracked` | `tests/*.py` (`test_adaptive_calibration.py`, `test_audit_logger.py`, `test_data_fetch.py`, `test_calibration.py`, `test_headless_flow.py`...) | Toàn bộ bài kiểm thử tự động (**43/43 tests PASS 100%**) |
 | **Tài liệu Neo Tri thức** | `Tracked` | `CODE_MAP.md`, `SYSTEM_MANUAL.md`, `CHECKPOINT_ANCHOR.md` | Neo ngữ cảnh kiến trúc hệ thống |
 | **Cấu trúc Thư mục Data & Logs** | `Tracked` | `data/profiles/.gitkeep`, `data/calibration/.gitkeep`, `logs/.gitkeep` | Giữ khung thư mục data và logs trên repo |
 | **Nhật ký Audit Log** | `Ignored` | `logs/*.log`, `*.log` | File log sinh động trong quá trình chạy runtime, tự động xoay vòng |

@@ -74,7 +74,8 @@ class WalkForwardCalibrator:
         progress_callback: Optional[Callable[[int, int, float, float, str], None]] = None,
         batch_predictor_fn: Optional[Callable[[List[np.ndarray], int], List[np.ndarray]]] = None,
         batch_size: int = 10,
-        tracer: Optional[Any] = None
+        tracer: Optional[Any] = None,
+        timeout_seconds: float = 30.0
     ) -> Dict[str, Any]:
         """
         Execute walk-forward rolling backtesting loop.
@@ -84,6 +85,8 @@ class WalkForwardCalibrator:
             progress_callback: Optional callback(current_step, total_steps, pct, eta_seconds, message)
             batch_predictor_fn: Optional batched inference function taking (list_of_histories, horizon) -> list_of_predictions
             batch_size: Chunk size for batched inference (default 10)
+            tracer: Optional AuditTracer instance
+            timeout_seconds: Maximum allowed execution time in seconds (default 30.0s)
 
         Returns:
             Dictionary containing analytics, bias, gain factor, quantiles, and performance metrics.
@@ -110,8 +113,15 @@ class WalkForwardCalibrator:
         start_time = time.time()
         effective_batch_size = max(1, batch_size) if batch_predictor_fn else 1
         total_pred_time_ms = 0.0
+        partial_calibration = False
 
         for b_start in range(0, total_steps, effective_batch_size):
+            # Check timeout before executing batch
+            if timeout_seconds > 0 and (time.time() - start_time) > timeout_seconds and len(window_metrics) > 0:
+                partial_calibration = True
+                print(f"[WalkForwardCalibrator] Timeout reached (> {timeout_seconds}s) at step {b_start}/{total_steps}. Using partial calibration across {len(window_metrics)} completed windows.")
+                break
+
             b_end = min(b_start + effective_batch_size, total_steps)
             b_indices = indices[b_start:b_end]
 
@@ -144,16 +154,20 @@ class WalkForwardCalibrator:
                 else:
                     pred_closes = pred_closes[:self.horizon_len]
 
-                # 3. Compute point-by-point errors
+                # Sanitize NaN/Inf in predictions
+                pred_closes = np.nan_to_num(pred_closes, nan=baseline_price, posinf=baseline_price, neginf=baseline_price)
+
+                # 3. Compute point-by-point errors with epsilon safeguard
+                epsilon = 1e-7
                 err_diff = pred_closes - actual_closes
                 abs_err = np.abs(err_diff)
                 sq_err = err_diff ** 2
                 
                 # Avoid divide-by-zero for percentage error
-                denom = np.where(np.abs(actual_closes) > 1e-9, actual_closes, 1.0)
+                denom = np.where(np.abs(actual_closes) > epsilon, actual_closes, epsilon)
                 pct_err = (err_diff / denom) * 100.0
                 
-                base_denom = baseline_price if abs(baseline_price) > 1e-9 else 1.0
+                base_denom = baseline_price if abs(baseline_price) > epsilon else epsilon
                 rel_base_err = err_diff / base_denom
 
                 all_abs_errors.extend(abs_err.tolist())
@@ -211,49 +225,60 @@ class WalkForwardCalibrator:
 
         if tracer:
             tracer.finalize_calibration_steps(
-                actual_windows=total_steps,
+                actual_windows=len(window_metrics),
                 timesfm_total_ms=total_pred_time_ms
             )
 
-        # 5. Global statistical aggregation
-        mae = float(np.mean(all_abs_errors)) if all_abs_errors else 0.0
-        rmse = float(np.sqrt(np.mean(all_sq_errors))) if all_sq_errors else 0.0
-        mape = float(np.mean(np.abs(all_pct_errors))) if all_pct_errors else 0.0
+        completed_windows = len(window_metrics)
+        if completed_windows == 0:
+            raise ValueError("Không có cửa sổ nào hoàn tất kiểm thử.")
 
-        dir_accuracy_pct = float((directional_matches / total_steps) * 100.0) if total_steps > 0 else 0.0
+        # 5. Global statistical aggregation with NaN/Inf cleaning
+        clean_abs = [e for e in all_abs_errors if not (np.isnan(e) or np.isinf(e))]
+        clean_sq = [e for e in all_sq_errors if not (np.isnan(e) or np.isinf(e))]
+        clean_pct = [e for e in all_pct_errors if not (np.isnan(e) or np.isinf(e))]
+        clean_rel_base = [e for e in all_rel_base_errors if not (np.isnan(e) or np.isinf(e))]
+
+        mae = float(np.mean(clean_abs)) if clean_abs else 0.0
+        rmse = float(np.sqrt(np.mean(clean_sq))) if clean_sq else 0.0
+        mape = float(np.mean(np.abs(clean_pct))) if clean_pct else 0.0
+
+        dir_accuracy_pct = float((directional_matches / completed_windows) * 100.0) if completed_windows > 0 else 0.0
 
         # Systematic Bias (mu_bias):
-        # Mean fractional error relative to baseline price
-        bias_ratio = float(np.mean(all_rel_base_errors)) if all_rel_base_errors else 0.0
-        bias_pct = float(np.mean(all_pct_errors)) if all_pct_errors else 0.0
+        # Mean fractional error relative to baseline price with [-10.0, 10.0] clip safeguard
+        bias_ratio = float(np.mean(clean_rel_base)) if clean_rel_base else 0.0
+        bias_pct = float(np.mean(clean_pct)) if clean_pct else 0.0
+        bias_pct = float(np.clip(bias_pct, -10.0, 10.0))
 
         # Dynamic Slope Gain Factor (k):
-        # Solved via OLS: Delta_actual = k * Delta_pred
-        # k = sum(Delta_actual * Delta_pred) / sum(Delta_pred^2)
-        da_arr = np.array(delta_actuals, dtype=np.float64)
-        dp_arr = np.array(delta_preds, dtype=np.float64)
+        # Solved via OLS: Delta_actual = k * Delta_pred with epsilon=1e-7 and clipping
+        da_arr = np.nan_to_num(np.array(delta_actuals, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+        dp_arr = np.nan_to_num(np.array(delta_preds, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
 
-        denom_k = np.sum(dp_arr ** 2)
-        if denom_k > 1e-8:
-            k_raw = float(np.sum(da_arr * dp_arr) / denom_k)
-        else:
+        epsilon = 1e-7
+        denom_k = float(np.sum(dp_arr ** 2))
+        if denom_k < epsilon:
             k_raw = 1.0
+        else:
+            k_raw = float(np.sum(da_arr * dp_arr) / (denom_k + epsilon))
 
-        # Safe clamp for k to avoid wild extrapolation (typical healthy bounds: 0.1 to 3.5)
+        # Clip k into reasonable range [-10.0, 10.0] then to safe operational bounds [0.1, 3.5]
+        k_raw = float(np.clip(k_raw, -10.0, 10.0))
         k_factor = float(np.clip(k_raw, 0.1, 3.5))
 
         # Empirical Quantiles of relative error
-        if all_rel_base_errors:
-            q05_ratio = float(np.percentile(all_rel_base_errors, 5))
-            q50_ratio = float(np.percentile(all_rel_base_errors, 50))
-            q95_ratio = float(np.percentile(all_rel_base_errors, 95))
+        if clean_rel_base:
+            q05_ratio = float(np.percentile(clean_rel_base, 5))
+            q50_ratio = float(np.percentile(clean_rel_base, 50))
+            q95_ratio = float(np.percentile(clean_rel_base, 95))
         else:
             q05_ratio, q50_ratio, q95_ratio = -0.01, 0.0, 0.01
 
-        if all_pct_errors:
-            q05_pct = float(np.percentile(all_pct_errors, 5))
-            q50_pct = float(np.percentile(all_pct_errors, 50))
-            q95_pct = float(np.percentile(all_pct_errors, 95))
+        if clean_pct:
+            q05_pct = float(np.percentile(clean_pct, 5))
+            q50_pct = float(np.percentile(clean_pct, 50))
+            q95_pct = float(np.percentile(clean_pct, 95))
         else:
             q05_pct, q50_pct, q95_pct = -1.0, 0.0, 1.0
 
@@ -270,8 +295,10 @@ class WalkForwardCalibrator:
             'lookback_len': self.lookback_len,
             'horizon_len': self.horizon_len,
             'step_size': self.step_size,
-            'total_windows_tested': total_steps,
-            'total_points_evaluated': len(all_abs_errors),
+            'total_windows_tested': completed_windows,
+            'total_windows_planned': total_steps,
+            'partial_calibration': partial_calibration,
+            'total_points_evaluated': len(clean_abs),
             'execution_time_seconds': round(elapsed_total, 2),
             'metrics': {
                 'mae': round(mae, 4),
@@ -282,7 +309,7 @@ class WalkForwardCalibrator:
                 'systematic_bias_pct': round(bias_pct, 4),
                 'slope_gain_k': round(k_factor, 4),
                 'directional_matches': directional_matches,
-                'total_directions': total_steps
+                'total_directions': completed_windows
             },
             'calibration_factors': {
                 'systematic_bias_pct': round(bias_pct, 4),
@@ -363,14 +390,18 @@ def apply_calibration(
     q05 = float(factors.get('quantile_p05_ratio', -0.01))
     q95 = float(factors.get('quantile_p95_ratio', 0.01))
 
-    raw_arr = np.array(raw_predictions, dtype=np.float64)
     base_p = float(baseline_price)
+    if abs(base_p) < 1e-7:
+        base_p = 1e-7
+
+    raw_arr = np.nan_to_num(np.array(raw_predictions, dtype=np.float64), nan=base_p, posinf=base_p, neginf=base_p)
 
     # Apply mathematical calibration formula
     # 1. Delta from baseline
     delta_raw = raw_arr - base_p
     # 2. Scale delta by gain k and subtract bias
     calibrated_arr = base_p + (k * delta_raw) - (bias_ratio * base_p)
+    calibrated_arr = np.nan_to_num(calibrated_arr, nan=base_p, posinf=base_p, neginf=base_p)
 
     # Uncertainty bounds based on empirical quantiles
     # error is (pred - actual) / base_p, so actual = pred - error * base_p
@@ -379,8 +410,8 @@ def apply_calibration(
     lower_bound = calibrated_arr - (q95 * base_p)
 
     # Ensure upper >= lower
-    clean_upper = np.maximum(upper_bound, lower_bound)
-    clean_lower = np.minimum(upper_bound, lower_bound)
+    clean_upper = np.nan_to_num(np.maximum(upper_bound, lower_bound), nan=base_p * 1.01, posinf=base_p * 1.01, neginf=base_p * 1.01)
+    clean_lower = np.nan_to_num(np.minimum(upper_bound, lower_bound), nan=base_p * 0.99, posinf=base_p * 0.99, neginf=base_p * 0.99)
 
     return {
         'calibrated': [float(x) for x in calibrated_arr],

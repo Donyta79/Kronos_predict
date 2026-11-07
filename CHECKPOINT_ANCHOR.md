@@ -13,9 +13,10 @@ Tài liệu neo giữ trạng thái hệ thống, lịch sử giải quyết l�
 | **Độ ổn định API** | :white_check_mark: HOÀN THIỆN | Xử lý lỗi chuẩn RESTful: 422 khi không tìm thấy nến, 400 khi thiếu nến, bọc try...except toàn diện |
 | **Khung thời gian (TF)** | :white_check_mark: HOÀN THIỆN | Hỗ trợ 21 timeframe (M1..MN1), nhận diện chữ hoa, chữ thường (`m15`), số (`"15"`) |
 | **Đa Tài sản (Multi-Asset)** | :white_check_mark: HOÀN THIỆN | Hỗ trợ Forex, Kim loại, Crypto và toàn bộ Cổ phiếu Mỹ (CFDs: AAPL, NVDA, MSFT, TSLA...) |
+| **Thích ứng Dữ liệu (Adaptive)** | :white_check_mark: HOÀN THIỆN | Chiến lược thích ứng 3 cấp độ cho W1, tự co giãn windows/lookback/step, chống lỗi toán học |
 | **Audit Log & Tracing** | :white_check_mark: HOÀN THIỆN | `kronos/services/audit_logger.py` (Rotating 10MBx5, non-blocking queue, diagnostic classification, FastAPI & Flask) |
 | **Tốc độ Walk-Forward** | :white_check_mark: TỐI ƯU HÓA | Batched Inference (Batch 10), rút ngắn 50 windows từ >2 phút xuống ~35s |
-| **Bộ Kiểm thử (Pytest)** | :white_check_mark: 100% PASS | **37/37 test cases** (Audit Logger, Data Fetch, Unit, Integration, Headless API, Adaptive Windows) |
+| **Bộ Kiểm thử (Pytest)** | :white_check_mark: 100% PASS | **43/43 test cases** (Adaptive Calibration, Audit Logger, Data Fetch, Unit, Integration, Headless API, Adaptive Windows) |
 | **Dịch vụ Backend** | :white_check_mark: HOẠT ĐỘNG | Lắng nghe tại `http://0.0.0.0:7070` |
 | **Chuẩn hóa Git & .gitignore** | :white_check_mark: HOÀN THIỆN | Loại trừ nến .csv, profiles .json, checkpoints lớn, logs/*.log, .venv; duy trì .gitkeep |
 
@@ -78,6 +79,31 @@ Tài liệu neo giữ trạng thái hệ thống, lịch sử giải quyết l�
      - Xây dựng test suite mới [`tests/test_audit_logger.py`](file:///d:/PROJECTS/Kronos/tests/test_audit_logger.py) gồm 9 tests: rotation, non-blocking latency, validation status, diagnostic error capture, FastAPI middleware, và Flask integration endpoints.
      - Toàn bộ test suite dự án đạt **37/37 tests PASS 100%**.
 
+### 2.5. [x] Triển khai Thuật toán 3 Kịch bản Thích ứng Dữ liệu Calibration và chống lỗi toán học trên Kronos
+- **Hiện tượng & Thách thức:**
+  - Khung thời gian Tuần (W1) có đặc thù chỉ $\sim 52$ nến/năm. Một chu kỳ 3-5 năm chỉ có 150-260 nến, trong khi bộ tham số mặc định ($L=1024, W=50, S=20, H=10$) yêu cầu tới 2034 nến ($\sim 39$ năm). Điều này dẫn tới 100% request hiệu chỉnh W1 bị lỗi `400 Bad Request` hoặc `422 Unprocessable Entity`.
+  - Khi dữ liệu có đoạn giá đi ngang hoặc đứng yên (flat data), công thức tính % tương đối và hồi quy OLS dễ phát sinh `ZeroDivisionError`.
+  - TimesFM hoặc phép tính phần trăm có thể sinh ra NaN/Inf, hoặc phiên tính kéo dài gây timeout request.
+- **Giải pháp triển khai:**
+  1. **Xây dựng Module [`kronos/services/calibrate_service.py`](file:///d:/PROJECTS/Kronos/kronos/services/calibrate_service.py) & [`webui/calibrate_service.py`](file:///d:/PROJECTS/Kronos/webui/calibrate_service.py):**
+     - Hàm nhận diện khung tuần: `is_weekly_timeframe(timeframe)`.
+     - Bộ điều phối `determine_adaptive_calibration_plan(symbol, timeframe, actual_bars, lookback, windows, step, horizon)` với 3 Kịch bản:
+       - **Kịch bản 1 (Đủ dữ liệu - $N \ge \text{needed}$):** Chạy nguyên vẹn tham số mặc định (`ADAPTIVE_MODE = "DEFAULT"`).
+       - **Kịch bản 2 (Thiếu dữ liệu nhẹ - $150 \le N < \text{needed}$ trên W1):** Tự động co giãn tham số:
+         $$W_{\text{adj}} = \max(5, \min(W, 15))$$
+         $$S_{\text{adj}} = \max\left(5, \left\lfloor\frac{N \times 0.3}{W_{\text{adj}}}\right\rfloor\right)$$
+         $$L_{\text{adj}} = N - (W_{\text{adj}} \times S_{\text{adj}}) - H - 5$$
+         Ghi log audit `[ADAPTIVE-CALIB]` và trả về `"status": "ADAPTED_SUCCESS"` kèm `"note"`.
+       - **Kịch bản 3 (Dữ liệu quá ít - $N < 150$ trên W1):** Trả về **HTTP 200 OK** (không ném lỗi 400/422) với JSON `{status: "INSUFFICIENT_DATA", actual_bars: N, min_required: 150, recommendation: "Dữ liệu khung W1 chỉ có {N} nến, không đủ độ tin cậy thống kê. Vui lòng chuyển sang khung D1 để hiệu chỉnh."}`.
+     - Với các khung thông thường (H1, H4, D1) có $N < \text{needed}$, tự động co giãn $W_{\text{actual}} = \max(1, \lfloor(N - L - H) / S\rfloor)$, duy trì 100% tương thích ngược.
+  2. **Khắc phục Triệt để Lỗi Toán học & Chống Treo:**
+     - Bổ sung $\epsilon = 10^{-7}$ trong mọi phép chia; kẹp giá trị $e^{\text{rel}}$ và Dynamic Gain $k$ trong $[-10.0, 10.0]$.
+     - Sanitize toàn bộ mảng đầu ra (`delta_actuals`, `delta_preds`, `calibrated_arr`) bằng `np.nan_to_num()`.
+     - Quản trị Timeout: Giới hạn 30 giây (`timeout_seconds = 30.0`), ngắt sớm và tổng hợp kết quả trên các cửa sổ đã tính xong, đánh dấu `"partial_calibration": True`.
+  3. **Kiểm thử Đầy đủ:**
+     - Xây dựng test suite [`tests/test_adaptive_calibration.py`](file:///d:/PROJECTS/Kronos/tests/test_adaptive_calibration.py) bao phủ trọn vẹn 6 trường hợp: Scenario 1, Scenario 2, Scenario 3, Flat data resilience, Timeout 30s, Sanitize NaN/Inf.
+     - Toàn bộ test suite dự án đạt **43/43 tests PASS 100%**.
+
 ---
 
 ## 3. Kế hoạch Phát triển Tiếp theo (Backend TO-DO List)
@@ -106,9 +132,9 @@ uv run python webui/app.py
 
 ### 4.2. Chạy Toàn bộ Suite Kiểm thử (Pytest)
 ```powershell
-uv run pytest tests/test_calibration.py tests/test_data_fetch.py tests/test_headless_flow.py tests/test_mt5_selector.py tests/test_plotly_serialization.py tests/test_audit_logger.py -v
+uv run pytest tests/test_calibration.py tests/test_data_fetch.py tests/test_headless_flow.py tests/test_mt5_selector.py tests/test_plotly_serialization.py tests/test_audit_logger.py tests/test_adaptive_calibration.py -v
 ```
-> Kết quả kỳ vọng: `37 passed in ~31s`.
+> Kết quả kỳ vọng: `43 passed in ~30s`.
 
 ### 4.3. Mẫu Gọi API dành cho External Agents (Telegram Bot / TradingAgents)
 

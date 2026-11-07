@@ -56,6 +56,19 @@ except ImportError:
     )
 
 try:
+    from kronos.services.calibrate_service import (
+        determine_adaptive_calibration_plan,
+        is_weekly_timeframe,
+        AdaptivePlan
+    )
+except ImportError:
+    from webui.calibrate_service import (
+        determine_adaptive_calibration_plan,
+        is_weekly_timeframe,
+        AdaptivePlan
+    )
+
+try:
     from webui.data_engine import (
         fetch_candles,
         CandleFetchResult,
@@ -1911,7 +1924,36 @@ def run_calibration():
             }), 422
             
         total_candles = len(df)
-        if total_candles < min_required:
+        
+        # 3-Tier Data Adaptation Planning
+        adaptive_plan = determine_adaptive_calibration_plan(
+            symbol=resolved_sym,
+            timeframe=canonical_tf,
+            n_bars=total_candles,
+            lookback=lookback,
+            windows=max_windows,
+            step=step_size,
+            horizon=horizon
+        )
+
+        # KỊCH BẢN 3: DỮ LIỆU QUÁ ÍT (N < 150 nến đối với W1)
+        if adaptive_plan.scenario == 3 and not adaptive_plan.is_executable:
+            tracer.finish(status_code=200, summary={
+                "status": "INSUFFICIENT_DATA",
+                "actual_bars": total_candles,
+                "min_required": 150,
+                "recommendation": adaptive_plan.recommendation
+            })
+            return jsonify({
+                "status": "INSUFFICIENT_DATA",
+                "actual_bars": total_candles,
+                "min_required": 150,
+                "recommendation": adaptive_plan.recommendation,
+                "request_id": tracer.request_id
+            }), 200
+
+        # Nếu không đủ nến tối thiểu cho cấu hình (ví dụ H1 < lookback + horizon)
+        if not adaptive_plan.is_executable or total_candles < (adaptive_plan.lookback + horizon):
             msg = f"Số nến không đủ mức tối thiểu. Cần ít nhất {min_required} nến (lookback {lookback} + horizon {horizon}), hiện có {total_candles} nến."
             diag = tracer.record_error(
                 exc=msg,
@@ -1929,13 +1971,10 @@ def run_calibration():
                 "suggestion": diag["suggestion"],
                 "request_id": tracer.request_id
             }), 400
-            
-        needed_candles = lookback + (max_windows * step_size) + horizon
-        if total_candles < needed_candles:
-            actual_windows = max(1, (total_candles - lookback - horizon) // step_size)
-            print(f"[Calibration] Adaptive Windows: Có {total_candles} nến < yêu cầu {needed_candles}. Điều chỉnh max_windows từ {max_windows} -> {actual_windows}.")
-        else:
-            actual_windows = max_windows
+
+        actual_lookback = adaptive_plan.lookback
+        actual_windows = adaptive_plan.windows
+        actual_step = adaptive_plan.step
 
         if is_sync:
             # Headless Synchronous Execution
@@ -1943,9 +1982,9 @@ def run_calibration():
                 df=df,
                 symbol=resolved_sym,
                 timeframe=canonical_tf,
-                lookback=lookback,
+                lookback=actual_lookback,
                 horizon=horizon,
-                step_size=step_size,
+                step_size=actual_step,
                 actual_windows=actual_windows,
                 tracer=tracer
             )
@@ -1967,17 +2006,26 @@ def run_calibration():
                 "file_path": saved_file
             })
 
-            return jsonify({
-                'status': 'success',
+            resp_status = "ADAPTED_SUCCESS" if adaptive_plan.scenario == 2 else "success"
+            resp_data = {
+                'status': resp_status,
                 'success': True,
-                'message': f"Walk-Forward Calibration hoàn tất cho {resolved_sym} ({canonical_tf})",
+                'adaptive_mode': adaptive_plan.adaptive_mode,
+                'message': f"Walk-Forward Calibration hoàn tất cho {resolved_sym} ({canonical_tf})" + (f" - {adaptive_plan.note}" if adaptive_plan.note else ""),
                 'symbol': resolved_sym,
                 'timeframe': canonical_tf,
                 'actual_windows': actual_windows,
+                'lookback': actual_lookback,
+                'step_size': actual_step,
                 'file_path': saved_file,
                 'profile': profile,
+                'partial_calibration': profile.get('partial_calibration', False),
                 'request_id': tracer.request_id
-            }), 200
+            }
+            if adaptive_plan.note:
+                resp_data['note'] = adaptive_plan.note
+
+            return jsonify(resp_data), 200
 
         # Asynchronous Execution for WebUI
         with calibration_lock:
@@ -2013,7 +2061,7 @@ def run_calibration():
 
         worker_thread = threading.Thread(
             target=_run_calibration_thread_with_df,
-            args=(df, resolved_sym, canonical_tf, lookback, horizon, step_size, actual_windows, tracer),
+            args=(df, resolved_sym, canonical_tf, actual_lookback, horizon, actual_step, actual_windows, tracer),
             daemon=True
         )
         worker_thread.start()
@@ -2025,15 +2073,23 @@ def run_calibration():
             "mode": "async_started"
         })
 
-        return jsonify({
-            'status': 'started',
+        resp_status = "ADAPTED_STARTED" if adaptive_plan.scenario == 2 else "started"
+        resp_data = {
+            'status': resp_status,
             'success': True,
-            'message': f"Đã bắt đầu tiến trình Walk-Forward Calibration cho {resolved_sym} ({canonical_tf})",
+            'adaptive_mode': adaptive_plan.adaptive_mode,
+            'message': f"Đã bắt đầu tiến trình Walk-Forward Calibration cho {resolved_sym} ({canonical_tf})" + (f" - {adaptive_plan.note}" if adaptive_plan.note else ""),
             'symbol': resolved_sym,
             'timeframe': canonical_tf,
             'actual_windows': actual_windows,
+            'lookback': actual_lookback,
+            'step_size': actual_step,
             'request_id': tracer.request_id
-        }), 200
+        }
+        if adaptive_plan.note:
+            resp_data['note'] = adaptive_plan.note
+
+        return jsonify(resp_data), 200
 
     except Exception as e:
         import traceback

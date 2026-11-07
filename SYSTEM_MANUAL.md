@@ -278,5 +278,101 @@ Khi xảy ra sự cố, Kronos tự động chẩn đoán và trả về JSON ph
    uv run python -c "from kronos.services.audit_logger import read_recent_audit_logs; [print(l) for l in read_recent_audit_logs(max_lines=10)]"
    ```
 
+---
+
+## 9. Chiến Lược Thích Ứng Dữ Liệu 3 Cấp Độ (3-Tier Adaptive Calibration) & Cơ Chế Chống Lỗi Toán Học
+
+### 9.1. Thách thức Đặc thù của Khung Tuần (W1)
+Trên khung nến Tuần (`W1` hoặc `1WK`), mỗi năm chỉ sinh ra trung bình khoảng 52 thanh nến:
+- Một tài sản giao dịch 3 năm chỉ tích lũy được $\sim 156$ nến.
+- Một chu kỳ 5 năm tích lũy được $\sim 260$ nến.
+- Nếu áp đặt tham số mặc định của khung giờ/ngày ($L=1024, H=10, S=20, W=50$), hệ thống đòi hỏi tới:
+  $$\text{Needed Bars} = L + (W \times S) + H = 1024 + (50 \times 20) + 10 = 2034 \text{ nến} \quad (\sim 39 \text{ năm lịch sử!})$$
+Điều này dẫn tới việc 100% các yêu cầu hiệu chỉnh khung W1 đều bị trả về lỗi `400 Bad Request` hoặc `422 Unprocessable Entity` nếu không có cơ chế thích ứng chuyên biệt.
+
+### 9.2. Ba Kịch Bản Thích Ứng Dữ Liệu Cốt Lõi
+
+Trước khi bước vào quy trình trượt Walk-Forward, `calibrate_service.py` thẩm định tổng số nến thực tế kéo được ($N = \text{len}(df)$):
+
+```mermaid
+flowchart TD
+    Start["Nạp Nến Khung Thời Gian (N bars)"] --> CheckTF{"Có phải Khung Tuần W1?"}
+    
+    CheckTF -- "Không (H1, H4, D1...)" --> CheckNorm{"N >= L + H?"}
+    CheckNorm -- "Không" --> Err400["HTTP 400: INSUFFICIENT_DATA"]
+    CheckNorm -- "Có" --> AdaptWin["Tự động co giãn Windows:\nW_actual = max(1, (N - L - H) // S)"]
+    AdaptWin --> ExecNorm["Chạy Walk-Forward Calibrator"]
+    
+    CheckTF -- "Đúng (W1)" --> CheckN{"Phân loại theo N"}
+    CheckN -- "KỊCH BẢN 1: N >= Needed" --> Scen1["KỊCH BẢN 1 (ĐỦ DỮ LIỆU)\n- ADAPTIVE_MODE = 'DEFAULT'\n- Chạy nguyên vẹn L, W, S, H\n- Status: success"]
+    CheckN -- "KỊCH BẢN 2: 150 <= N < Needed" --> Scen2["KỊCH BẢN 2 (THIẾU NHẸ)\n- ADAPTIVE_MODE = 'ADAPTED_SUCCESS'\n- W_adj = max(5, min(W, 15))\n- S_adj = max(5, (N*0.3)//W_adj)\n- L_adj = N - W_adj*S_adj - H - 5\n- Log audit [ADAPTIVE-CALIB]"]
+    CheckN -- "KỊCH BẢN 3: N < 150" --> Scen3["KỊCH BẢN 3 (DỮ LIỆU QUÁ ÍT)\n- HTTP 200 OK (Không ném 4xx/5xx)\n- Status: 'INSUFFICIENT_DATA'\n- Min required: 150 bars\n- Recommendation: Chuyển sang D1"]
+```
+
+#### Chi tiết 3 Kịch bản:
+1. **KỊCH BẢN 1 (ĐỦ DỮ LIỆU - $N \ge L + W \times S + H$):**
+   - Giữ nguyên toàn bộ tham số mặc định của request.
+   - Trạng thái phản hồi: `"adaptive_mode": "DEFAULT"`, `"status": "success"`.
+2. **KỊCH BẢN 2 (THIẾU DỮ LIỆU NHẸ - $150 \le N < \text{Needed}$ trên W1):**
+   - Tự động co giãn tham số để tận dụng tối đa dữ liệu hiện có mà vẫn giữ tính toàn vẹn thống kê:
+     $$W_{\text{adjusted}} = \max(5, \min(W, 15))$$
+     $$S_{\text{adjusted}} = \max\left(5, \left\lfloor\frac{N \times 0.3}{W_{\text{adjusted}}}\right\rfloor\right)$$
+     $$L_{\text{adjusted}} = N - (W_{\text{adjusted}} \times S_{\text{adjusted}}) - H - 5$$
+   - Ghi nhật ký audit:
+     ```text
+     [ADAPTIVE-CALIB] Symbol {symbol} W1 has {N} bars. Scaled down to lookback={L_adj}, windows={W_adj}, step={S_adj}
+     ```
+   - Trả về kết quả hoàn chỉnh với cờ `"status": "ADAPTED_SUCCESS"`, `"note": "Tự động tối ưu tham số theo lượng nến khả dụng ({N} nến)"`, `"success": True`.
+3. **KỊCH BẢN 3 (DỮ LIỆU QUÁ ÍT - $N < 150$ nến trên W1):**
+   - Với số nến $< 150$ ($\approx 3$ năm), mẫu dữ liệu không đủ độ tin cậy thống kê để tính phân vị sai số và hồi quy OLS.
+   - Hệ thống **không ném mã lỗi 400 hay 422** để tránh kích hoạt cơ chế retry mù quáng của Telegram Bot / TradingAgents.
+   - Trả về mã **HTTP 200 OK** với JSON hướng dẫn cụ thể:
+     ```json
+     {
+       "status": "INSUFFICIENT_DATA",
+       "actual_bars": 80,
+       "min_required": 150,
+       "recommendation": "Dữ liệu khung W1 chỉ có 80 nến, không đủ độ tin cậy thống kê. Vui lòng chuyển sang khung D1 để hiệu chỉnh."
+     }
+     ```
+
+---
+
+### 9.3. Cơ Chế Chống ZeroDivision & Sanitize NaN/Inf Toán Học
+
+Khi dữ liệu nến thực tế có các đoạn phẳng (flat data - giá không đổi), hoặc khi mô hình suy luận gặp biến dị sinh ra giá trị vô định, hệ thống được trang bị lớp bảo vệ kép:
+
+1. **Bảo vệ Mẫu số với $\epsilon = 10^{-7}$:**
+   - Trong công thức tính sai số phần trăm:
+     $$e_t^{\text{rel}} = \frac{\hat{y}_t - y_t}{P_{\text{base}} + \epsilon}$$
+   - Trong hồi quy OLS tính Dynamic Gain $k$:
+     $$\text{denom} = \sum (\Delta_{\text{pred}})^2$$
+     $$\text{Nếu } \text{denom} < 10^{-7} \implies k = 1.0$$
+2. **Kẹp Giới hạn Biên độ (Value Clipping):**
+   - Giới hạn sai số tương đối $e_t^{\text{rel}}$ và thiên lệch $\mu_{\text{bias}}$ trong khoảng $[-10.0, 10.0]$ (tương đương $\pm 1000\%$).
+   - Giới hạn hệ số $k_{\text{raw}}$ trước khi kẹp dải thực thi $[0.1, 3.5]$.
+3. **Khử và Chuẩn hóa Toàn bộ Giá trị NaN/Inf:**
+   - Sử dụng `np.nan_to_num(arr, nan=0.0, posinf=..., neginf=...)` trên toàn bộ mảng `delta_actuals`, `delta_preds`, `calibrated_arr`, `clean_upper`, `clean_lower` trước khi chuyển đổi sang danh sách Python và đóng gói JSON.
+
+---
+
+### 9.4. Quản Trị Giới Hạn Thời Gian Thực Thi (30s Timeout Protection)
+
+Đối với các chuỗi nến dài hoặc khi CPU chịu tải cao, một phiên Walk-Forward có thể kéo dài vượt quá ngưỡng chờ của Reverse Proxy hoặc Bot Telegram:
+- Tham số `timeout_seconds = 30.0` được theo dõi liên tục trước mỗi batch suy luận TimesFM.
+- Nếu phát hiện `(time.time() - start_time) > timeout_seconds` và đã hoàn thành ít nhất 1 cửa sổ trượt:
+  - Vòng lặp Walk-Forward tự động ngắt sớm (`break`).
+  - Hệ thống tổng hợp các chỉ số $\mu_{\text{bias}}$, $k$, $p_{05}$, $p_{95}$ trên tập hợp các cửa sổ đã tính xong.
+  - Gắn cờ cảnh báo trong profile metadata và response JSON:
+    ```json
+    {
+      "partial_calibration": true,
+      "completed_windows": 12,
+      "target_windows": 50,
+      "message": "Hiệu chỉnh hoàn tất một phần do đạt ngưỡng thời gian tối đa 30s"
+    }
+    ```
+
+
 
 
