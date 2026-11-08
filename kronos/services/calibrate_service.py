@@ -11,7 +11,10 @@ Also provides mathematical safeguards against ZeroDivisionError, NaN, Inf, and t
 
 import os
 import sys
+import gc
 import logging
+import contextlib
+from functools import wraps
 from typing import NamedTuple, Optional, Dict, Any, Tuple
 
 # Ensure project root is in sys.path
@@ -21,6 +24,46 @@ try:
     from kronos.services.audit_logger import get_audit_logger
 except ImportError:
     from webui.audit_logger import get_audit_logger
+
+
+def release_memory() -> None:
+    """
+    Actively trigger Python garbage collection and empty PyTorch CUDA cache
+    to prevent RAM and VRAM memory leakage after TimesFM inference / calibration.
+    Safe to call in CPU-only or CUDA environments without raising exceptions.
+    """
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
+
+@contextlib.contextmanager
+def managed_calibration_memory():
+    """
+    Context manager that guarantees memory cleanup runs after Walk-Forward Calibration,
+    regardless of whether calibration completed successfully or raised an exception.
+    """
+    try:
+        yield
+    finally:
+        release_memory()
+
+
+def manage_calibration_memory(func):
+    """Decorator to guarantee memory release upon calibration function completion or error"""
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        finally:
+            release_memory()
+    return wrapper
 
 
 class AdaptivePlan(NamedTuple):

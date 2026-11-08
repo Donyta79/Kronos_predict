@@ -14,9 +14,10 @@ Tài liệu neo giữ trạng thái hệ thống, lịch sử giải quyết l�
 | **Khung thời gian (TF)** | :white_check_mark: HOÀN THIỆN | Hỗ trợ 21 timeframe (M1..MN1), nhận diện chữ hoa, chữ thường (`m15`), số (`"15"`) |
 | **Đa Tài sản (Multi-Asset)** | :white_check_mark: HOÀN THIỆN | Hỗ trợ Forex, Kim loại, Crypto và toàn bộ Cổ phiếu Mỹ (CFDs: AAPL, NVDA, MSFT, TSLA...) |
 | **Thích ứng Dữ liệu (Adaptive)** | :white_check_mark: HOÀN THIỆN | Chiến lược thích ứng 3 cấp độ cho W1, tự co giãn windows/lookback/step, chống lỗi toán học |
-| **Audit Log & Tracing** | :white_check_mark: HOÀN THIỆN | `kronos/services/audit_logger.py` (Rotating 10MBx5, non-blocking queue, diagnostic classification, FastAPI & Flask) |
+| **Audit Log & Thread Safety** | :white_check_mark: HOÀN THIỆN | `ThreadSafeRotatingFileHandler` 5MBx2, `delay=True`, khóa `RLock`, đệm bất đồng bộ `QueueListener` |
+| **Quản trị Bộ nhớ PyTorch** | :white_check_mark: HOÀN THIỆN | Tự động giải phóng `gc.collect()`, `torch.cuda.empty_cache()` sau mỗi inference/calibration, không giữ tensor toàn cục |
 | **Tốc độ Walk-Forward** | :white_check_mark: TỐI ƯU HÓA | Batched Inference (Batch 10), rút ngắn 50 windows từ >2 phút xuống ~35s |
-| **Bộ Kiểm thử (Pytest)** | :white_check_mark: 100% PASS | **43/43 test cases** (Adaptive Calibration, Audit Logger, Data Fetch, Unit, Integration, Headless API, Adaptive Windows) |
+| **Bộ Kiểm thử (Pytest)** | :white_check_mark: 100% PASS | **53/53 test cases** (Thread-Safe Logger, Memory Cleanup, Adaptive Calibration, Data Fetch, Headless API) |
 | **Dịch vụ Backend** | :white_check_mark: HOẠT ĐỘNG | Lắng nghe tại `http://0.0.0.0:7070` |
 | **Chuẩn hóa Git & .gitignore** | :white_check_mark: HOÀN THIỆN | Loại trừ nến .csv, profiles .json, checkpoints lớn, logs/*.log, .venv; duy trì .gitkeep |
 
@@ -104,6 +105,32 @@ Tài liệu neo giữ trạng thái hệ thống, lịch sử giải quyết l�
      - Xây dựng test suite [`tests/test_adaptive_calibration.py`](file:///d:/PROJECTS/Kronos/tests/test_adaptive_calibration.py) bao phủ trọn vẹn 6 trường hợp: Scenario 1, Scenario 2, Scenario 3, Flat data resilience, Timeout 30s, Sanitize NaN/Inf.
      - Toàn bộ test suite dự án đạt **43/43 tests PASS 100%**.
 
+### 2.6. [x] Tối ưu hóa Thread-Safe Logger và giải phóng bộ nhớ PyTorch trên Kronos
+- **Hiện tượng & Mục tiêu:**
+  - Khi nhiều request gửi đồng thời từ Telegram Bot / TradingAgents, handler ghi file trên hệ điều hành Windows dễ gặp nguy cơ file locking (`WinError 32: The process cannot access the file because it is being used by another process`).
+  - File handler cũ mở file ngay từ lúc import (`delay=False`) và cấu hình kích thước 10MB x 5 backups chiếm dụng dung lượng đĩa không cần thiết.
+  - Các lượt suy luận TimesFM 2.0 (500M) và Walk-Forward Calibration liên tục có nguy cơ tích tụ tensor trung gian trong RAM/VRAM nếu không chủ động giải phóng bộ nhớ PyTorch sau mỗi request.
+- **Giải pháp triển khai:**
+  1. **Thread-Safe Rotating Handler & Giới hạn Chặt chẽ:**
+     - Tạo lớp [`ThreadSafeRotatingFileHandler`](file:///d:/PROJECTS/Kronos/kronos/services/audit_logger.py):
+       * Kích thước nghiêm ngặt: `maxBytes = 5 * 1024 * 1024` (5MB), `backupCount = 2`.
+       * Kích hoạt `delay = True`: Chỉ tạo và mở file khi phát sinh bản ghi log thực sự.
+       * Đồng bộ hóa luồng bằng khóa tương hỗ tái nhập `threading.RLock()` trên các phương thức `emit()` và `doRollover()`.
+       * Trong `doRollover()`: Chủ động đóng luồng file (`stream.close()`) trước khi đổi tên file trên Windows, chống hoàn toàn xung đột `WinError 32`.
+     - Bao bọc toàn bộ `AuditLogger.log_event()`, `flush()`, và `shutdown()` bằng khóa `_emit_lock` kết hợp hàng đợi bất đồng bộ non-blocking `QueueHandler` / `QueueListener`.
+  2. **Quản trị và Giải phóng Bộ nhớ Toàn diện (`release_memory`):**
+     - Xây dựng module [`kronos/services/forecast_service.py`](file:///d:/PROJECTS/Kronos/kronos/services/forecast_service.py) và mirror [`webui/forecast_service.py`](file:///d:/PROJECTS/Kronos/webui/forecast_service.py):
+       * Hàm cốt lõi `release_memory()`: Chủ động gọi `gc.collect()` và `if torch.cuda.is_available(): torch.cuda.empty_cache()`.
+       * Cung cấp context manager `managed_inference_memory()` và decorator `manage_memory`.
+       * Không lưu trữ bất kỳ biến tensor trung gian nào trong bộ nhớ toàn cục (global state).
+     - Tích hợp `release_memory()` vào `kronos/services/calibrate_service.py`, `webui/calibrate_service.py`, `webui/calibration.py` (sau mỗi batch trượt và khi hoàn thành), và trong khối `finally:` của các endpoint `/api/forecast/signal`, `/api/calibrate/run`, `/api/predict`.
+  3. **Kiểm thử Toàn diện:**
+     - Bổ sung 3 test case kiểm thử thread safety và memory release trong [`tests/test_audit_logger.py`](file:///d:/PROJECTS/Kronos/tests/test_audit_logger.py):
+       * `test_thread_safe_logger_defaults_and_delay`: Xác thực 5MB, 2 backups, `delay=True`.
+       * `test_concurrent_multithreaded_logging`: Chạy đồng thời 10 threads x 30 events không xảy ra file lock hay crash.
+       * `test_memory_management_and_cleanup`: Kiểm tra `release_memory()` và signal metrics.
+     - Toàn bộ test suite dự án đạt **53/53 tests PASS 100%**.
+
 ---
 
 ## 3. Kế hoạch Phát triển Tiếp theo (Backend TO-DO List)
@@ -132,9 +159,9 @@ uv run python webui/app.py
 
 ### 4.2. Chạy Toàn bộ Suite Kiểm thử (Pytest)
 ```powershell
-uv run pytest tests/test_calibration.py tests/test_data_fetch.py tests/test_headless_flow.py tests/test_mt5_selector.py tests/test_plotly_serialization.py tests/test_audit_logger.py tests/test_adaptive_calibration.py -v
+uv run pytest tests/ -v
 ```
-> Kết quả kỳ vọng: `43 passed in ~30s`.
+> Kết quả kỳ vọng: `53 passed in ~115s`.
 
 ### 4.3. Mẫu Gọi API dành cho External Agents (Telegram Bot / TradingAgents)
 

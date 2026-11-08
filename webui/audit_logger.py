@@ -13,6 +13,7 @@ if _root not in sys.path:
 
 from kronos.services.audit_logger import (
     AuditLogger,
+    ThreadSafeRotatingFileHandler,
     AuditLogFormatter,
     AuditTracer,
     FastAPIAuditMiddleware,
@@ -25,6 +26,7 @@ from kronos.services.audit_logger import (
 
 __all__ = [
     "AuditLogger",
+    "ThreadSafeRotatingFileHandler",
     "AuditLogFormatter",
     "AuditTracer",
     "FastAPIAuditMiddleware",

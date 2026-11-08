@@ -15,14 +15,16 @@ d:\PROJECTS\Kronos\
 ├── kronos/                          # Gói dịch vụ cốt lõi Kronos Core Services
 │   └── services/
 │       ├── __init__.py
-│       ├── audit_logger.py          # Hệ thống Audit Log, Diagnostic Tracing & FastAPI Middleware
-│       └── calibrate_service.py     # Động cơ Thích ứng Dữ liệu 3 Cấp độ & Bảo vệ Khung Tuần W1
+│       ├── audit_logger.py          # Hệ thống Audit Log Thread-Safe, Diagnostic Tracing & FastAPI Middleware
+│       ├── calibrate_service.py     # Động cơ Thích ứng Dữ liệu 3 Cấp độ & Bảo vệ Khung Tuần W1
+│       └── forecast_service.py      # Dịch vụ Dự báo, Signal Engine & Quản trị Bộ nhớ PyTorch
 │
 ├── webui/                           # Backend Flask Core & Giao diện Điều khiển
 │   ├── app.py                       # HTTP Flask Server (Port 7070), Quản lý Session MT5, Signal API
 │   ├── data_engine.py               # Dual-Source Market Data Engine (MT5 Broker + yfinance Real Data Fallback)
 │   ├── calibration.py               # Engine Walk-Forward Rolling Backtesting & Hiệu chỉnh sai số (mu, k)
 │   ├── calibrate_service.py         # Mirror re-export từ kronos.services.calibrate_service
+│   ├── forecast_service.py          # Mirror re-export từ kronos.services.forecast_service
 │   ├── audit_logger.py              # Mirror re-export từ kronos.services.audit_logger
 │   ├── run.py                       # CLI Runner & Entry point
 │   ├── templates/
@@ -31,7 +33,7 @@ d:\PROJECTS\Kronos\
 │
 ├── logs/                            # Thư mục lưu trữ nhật ký Audit & Vết chẩn đoán
 │   ├── .gitkeep                     # Giữ khung thư mục logs trên Git
-│   └── kronos_audit.log             # Rotating File Log (10MB x 5 backups, JSON structured)
+│   └── kronos_audit.log             # Rotating File Log (5MB x 2 backups, delay=True, thread-safe lock)
 │
 ├── data/                            # Kho Dữ liệu & Hồ sơ Hiệu chỉnh
 │   ├── profiles/                    # Metadata profiles (.json) lưu tham số Bias (mu), Gain (k), Metrics
@@ -109,6 +111,12 @@ d:\PROJECTS\Kronos\
   - Bổ sung $\epsilon = 10^{-7}$ chống `ZeroDivisionError` và clip tỷ lệ tương đối trong $[-10.0, 10.0]$.
   - Quét và sanitize toàn bộ mảng `delta_actuals`, `delta_preds`, `calibrated_arr` qua `np.nan_to_num()`.
   - Giới hạn thời gian chạy tối đa 30 giây (`timeout_seconds = 30.0`), tự động ngắt sớm và gắn cờ `partial_calibration = True`.
+
+### 2.6. [`kronos/services/forecast_service.py`](file:///d:/PROJECTS/Kronos/kronos/services/forecast_service.py) - Dịch vụ Dự báo & Quản trị Bộ nhớ PyTorch
+- **Giải phóng Bộ nhớ Chủ động (`release_memory`):** Thực thi thu dọn rác `gc.collect()` và xả bộ đệm CUDA `torch.cuda.empty_cache()` sau mỗi lượt chạy TimesFM, triệt tiêu nguy cơ rò rỉ RAM và VRAM.
+- **Context Manager & Decorator An toàn (`managed_inference_memory`, `manage_memory`):** Tự động bọc logic suy luận trong khối `finally: release_memory()`, đảm bảo tài nguyên luôn được giải phóng ngay cả khi xảy ra lỗi ngoại lệ.
+- **Cách ly Biến Tensor Cục bộ:** Toàn bộ tensor trung gian sinh ra trong quá trình inference đều được hủy (`del`) ngay lập tức, không lưu trữ tensor trong biến toàn cục.
+- **Tính toán Chỉ số Tín hiệu Định lượng (`compute_signal_metrics`):** Chuẩn hóa Linear Regression Slope $S$, Uncertainty Sigma $\sigma$, SNR, quyết định lệnh (`BUY`/`SELL`/`HOLD`), và các mức dừng lỗ/chốt lời động (SL/TP).
 
 ---
 
@@ -216,9 +224,9 @@ Hệ thống quản lý phiên bản Git được cấu hình theo nguyên tắc
 
 | Phân loại | Trạng thái Git | Chi tiết Quy tắc Loại trừ trong `.gitignore` | Mục đích & Lý do |
 | :--- | :---: | :--- | :--- |
-| **Mã nguồn Backend** | `Tracked` | `kronos/services/audit_logger.py`, `kronos/services/calibrate_service.py`, `webui/app.py`, `webui/data_engine.py`, `webui/calibration.py`, `webui/calibrate_service.py`, `webui/audit_logger.py` | Core audit tracing, 3-tier calibration engine, Flask server, nạp nến kép & thuật toán OLS |
+| **Mã nguồn Backend** | `Tracked` | `kronos/services/audit_logger.py`, `kronos/services/calibrate_service.py`, `kronos/services/forecast_service.py`, `webui/app.py`, `webui/data_engine.py`, `webui/calibration.py`, `webui/calibrate_service.py`, `webui/forecast_service.py`, `webui/audit_logger.py` | Core audit tracing, 3-tier calibration engine, forecast service, memory management, Flask server & OLS |
 | **Giao diện & Assets** | `Tracked` | `webui/templates/index.html` | Bảng điều khiển Trading Pro & Plotly Chart |
-| **Test Suite** | `Tracked` | `tests/*.py` (`test_adaptive_calibration.py`, `test_audit_logger.py`, `test_data_fetch.py`, `test_calibration.py`, `test_headless_flow.py`...) | Toàn bộ bài kiểm thử tự động (**43/43 tests PASS 100%**) |
+| **Test Suite** | `Tracked` | `tests/*.py` (`test_adaptive_calibration.py`, `test_audit_logger.py`, `test_data_fetch.py`, `test_calibration.py`, `test_headless_flow.py`...) | Toàn bộ bài kiểm thử tự động (**53/53 tests PASS 100%**) |
 | **Tài liệu Neo Tri thức** | `Tracked` | `CODE_MAP.md`, `SYSTEM_MANUAL.md`, `CHECKPOINT_ANCHOR.md` | Neo ngữ cảnh kiến trúc hệ thống |
 | **Cấu trúc Thư mục Data & Logs** | `Tracked` | `data/profiles/.gitkeep`, `data/calibration/.gitkeep`, `logs/.gitkeep` | Giữ khung thư mục data và logs trên repo |
 | **Nhật ký Audit Log** | `Ignored` | `logs/*.log`, `*.log` | File log sinh động trong quá trình chạy runtime, tự động xoay vòng |

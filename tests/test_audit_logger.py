@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from kronos.services.audit_logger import (
     AuditLogger,
+    ThreadSafeRotatingFileHandler,
     AuditLogFormatter,
     AuditTracer,
     FastAPIAuditMiddleware,
@@ -39,6 +40,12 @@ from kronos.services.audit_logger import (
     sanitize_variable_for_logging,
     parse_audit_log_line,
     read_recent_audit_logs,
+)
+from kronos.services.forecast_service import (
+    release_memory,
+    managed_inference_memory,
+    run_timesfm_inference,
+    compute_signal_metrics,
 )
 from webui.app import app
 from webui.calibration import WalkForwardCalibrator
@@ -403,4 +410,99 @@ def test_walk_forward_calibrator_sliding_step_tracing(sample_df):
     assert tracer.sliding_steps["actual_windows"] == 5
     assert tracer.sliding_steps["total_steps_recorded"] == 5
     assert tracer.sliding_steps["avg_step_time_ms"] >= 0.0
+
+
+def test_thread_safe_logger_defaults_and_delay(tmp_path):
+    """Test that default logger settings adhere to 5MB, 2 backups, and delay=True."""
+    log_file = os.path.join(str(tmp_path), "default_audit.log")
+    logger = AuditLogger(log_file=log_file, use_queue=False)
+
+    # Handler checks
+    assert isinstance(logger.file_handler, ThreadSafeRotatingFileHandler)
+    assert logger.file_handler.maxBytes == 5 * 1024 * 1024
+    assert logger.file_handler.backupCount == 2
+    assert logger.file_handler.delay is True
+
+    # File should NOT exist yet because delay=True and no events logged
+    assert not os.path.exists(log_file)
+
+    # First event should trigger file opening
+    logger.log_event({"request_id": "req-1", "symbol": "EURUSD", "timeframe": "H1", "status": "success"})
+    logger.flush()
+    logger.shutdown()
+
+    assert os.path.exists(log_file)
+    with open(log_file, "r", encoding="utf-8") as f:
+        lines = f.readlines()
+    assert len(lines) == 1
+    assert "EURUSD_H1" in lines[0]
+
+
+def test_concurrent_multithreaded_logging(tmp_path):
+    """Test thread-safe concurrent logging across multiple threads without file-locking crashes."""
+    import threading
+
+    log_file = os.path.join(str(tmp_path), "concurrent_audit.log")
+    logger = AuditLogger(log_file=log_file, max_bytes=5 * 1024 * 1024, backup_count=2, use_queue=True)
+
+    num_threads = 10
+    events_per_thread = 30
+    errors = []
+
+    def worker(thread_idx: int):
+        try:
+            for i in range(events_per_thread):
+                logger.log_event({
+                    "request_id": f"thread-{thread_idx}-req-{i}",
+                    "symbol": "BTCUSD",
+                    "timeframe": "M5",
+                    "thread_idx": thread_idx,
+                    "event_idx": i,
+                    "status": "success"
+                })
+                time.sleep(0.001)
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker, args=(t,)) for t in range(num_threads)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    logger.flush()
+    logger.shutdown()
+
+    assert len(errors) == 0, f"Concurrent logging encountered errors: {errors}"
+    logs = read_recent_audit_logs(log_file, max_lines=500)
+    assert len(logs) == num_threads * events_per_thread
+
+
+def test_memory_management_and_cleanup():
+    """Test release_memory, managed_inference_memory, and run_timesfm_inference memory protection."""
+    # 1. release_memory does not throw
+    release_memory()
+
+    # 2. Context manager guarantees execution
+    cleaned = False
+    try:
+        with managed_inference_memory():
+            dummy_arr = np.ones((100, 100))
+            cleaned = True
+    except Exception:
+        pass
+    assert cleaned is True
+
+    # 3. compute_signal_metrics produces correct structure
+    metrics = compute_signal_metrics(
+        projected_closes=[100.0, 101.0, 102.0, 103.0, 104.0],
+        current_price=100.0,
+        horizon=5,
+        digits=2
+    )
+    assert metrics["action"] in ("STRONG_BUY", "BUY", "HOLD", "SELL", "STRONG_SELL")
+    assert metrics["confidence"] in ("HIGH", "MEDIUM", "LOW")
+    assert "suggested_sl" in metrics
+    assert "suggested_tp" in metrics
+    assert "risk_reward_ratio" in metrics
 

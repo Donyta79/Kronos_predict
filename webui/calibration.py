@@ -13,6 +13,22 @@ import numpy as np
 import pandas as pd
 from typing import Dict, Any, List, Optional, Callable, Tuple
 
+try:
+    from kronos.services.forecast_service import release_memory
+except ImportError:
+    try:
+        from webui.forecast_service import release_memory
+    except ImportError:
+        def release_memory():
+            import gc
+            gc.collect()
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+
 
 class WalkForwardCalibrator:
     """
@@ -223,6 +239,11 @@ class WalkForwardCalibrator:
                         timesfm_time_ms=per_pred_ms
                     )
 
+            # Active memory release after each batch of predictions
+            del batch_histories
+            del batch_preds
+            release_memory()
+
         if tracer:
             tracer.finalize_calibration_steps(
                 actual_windows=len(window_metrics),
@@ -327,6 +348,7 @@ class WalkForwardCalibrator:
             'sample_windows': window_metrics[-10:] if len(window_metrics) > 10 else window_metrics
         }
 
+        release_memory()
         return profile
 
 

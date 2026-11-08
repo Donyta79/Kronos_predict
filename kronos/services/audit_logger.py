@@ -77,10 +77,73 @@ class AuditLogFormatter(logging.Formatter):
             return f"[{time_str}] [{level_name:<5}] [{req_id}] [{sym_tf}] - {msg}"
 
 
+class ThreadSafeRotatingFileHandler(RotatingFileHandler):
+    """
+    Thread-safe RotatingFileHandler that uses reentrant locking and delay=True
+    to prevent file locking (WinError 32) and race conditions during high-concurrency log rotation on Windows.
+    """
+
+    def __init__(
+        self,
+        filename: str,
+        mode: str = 'a',
+        maxBytes: int = 5 * 1024 * 1024,
+        backupCount: int = 2,
+        encoding: Optional[str] = "utf-8",
+        delay: bool = True,
+        errors: Optional[str] = None
+    ):
+        super().__init__(
+            filename,
+            mode=mode,
+            maxBytes=maxBytes,
+            backupCount=backupCount,
+            encoding=encoding,
+            delay=delay,
+            errors=errors
+        )
+        self._rollover_lock = threading.RLock()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Thread-safe record emission"""
+        with self._rollover_lock:
+            try:
+                super().emit(record)
+            except Exception:
+                self.handleError(record)
+
+    def doRollover(self) -> None:
+        """
+        Thread-safe file rotation with graceful stream handling on Windows.
+        Safely closes stream before renaming to prevent WinError 32 file-in-use errors.
+        """
+        with self._rollover_lock:
+            try:
+                if self.stream:
+                    try:
+                        self.stream.flush()
+                        self.stream.close()
+                    except Exception:
+                        pass
+                    self.stream = None
+            except Exception:
+                pass
+
+            try:
+                super().doRollover()
+            except (PermissionError, OSError):
+                # On Windows, if a file lock temporarily delays rotation, retry once
+                time.sleep(0.02)
+                try:
+                    super().doRollover()
+                except Exception:
+                    pass
+
+
 class AuditLogger:
     """
     Thread-safe, non-blocking Audit Logger backed by an in-memory queue,
-    RotatingFileHandler (10MB max, 5 backups), and colored Console handler.
+    ThreadSafeRotatingFileHandler (5MB max, 2 backups, delay=True), and colored Console handler.
     """
 
     _instance: Optional["AuditLogger"] = None
@@ -89,10 +152,11 @@ class AuditLogger:
     def __init__(
         self,
         log_file: Optional[str] = None,
-        max_bytes: int = 10 * 1024 * 1024,  # 10 MB
-        backup_count: int = 5,
+        max_bytes: int = 5 * 1024 * 1024,  # Strict 5 MB default
+        backup_count: int = 2,              # Strict 2 backups default
         use_queue: bool = True,
-        logger_name: Optional[str] = None
+        logger_name: Optional[str] = None,
+        delay: bool = True
     ):
         if log_file is None:
             # Default to logs/kronos_audit.log at project root
@@ -112,18 +176,21 @@ class AuditLogger:
         self.backup_count = backup_count
         self.use_queue = use_queue
         self.logger_name = logger_name
+        self.delay = delay
+        self._emit_lock = threading.RLock()
 
         self.logger = logging.getLogger(self.logger_name)
         self.logger.setLevel(logging.INFO)
         self.logger.propagate = False
         self.logger.handlers.clear()
 
-        # 1. Rotating File Handler
-        self.file_handler = RotatingFileHandler(
+        # 1. Thread-safe Rotating File Handler with delay=True
+        self.file_handler = ThreadSafeRotatingFileHandler(
             self.log_file,
             maxBytes=self.max_bytes,
             backupCount=self.backup_count,
-            encoding="utf-8"
+            encoding="utf-8",
+            delay=self.delay
         )
         self.file_handler.setFormatter(AuditLogFormatter(colorize=False))
         self.file_handler.setLevel(logging.INFO)
@@ -162,51 +229,54 @@ class AuditLogger:
 
     def log_event(self, event_data: Dict[str, Any], level: int = logging.INFO) -> None:
         """
-        Record a structured audit event. The event dictionary is JSON serialized
-        into the message payload, keeping the standard bracketed prefix.
+        Record a structured audit event in a thread-safe, non-blocking manner.
+        The event dictionary is JSON serialized into the message payload, keeping the standard bracketed prefix.
         """
-        req_id = str(event_data.get("request_id") or "-")
-        sym = str(event_data.get("symbol") or "-")
-        tf = str(event_data.get("timeframe") or "-")
-        sym_tf = f"{sym}_{tf}" if (sym != "-" or tf != "-") else "-"
+        with self._emit_lock:
+            req_id = str(event_data.get("request_id") or "-")
+            sym = str(event_data.get("symbol") or "-")
+            tf = str(event_data.get("timeframe") or "-")
+            sym_tf = f"{sym}_{tf}" if (sym != "-" or tf != "-") else "-"
 
-        # Ensure timestamp is set
-        if "timestamp" not in event_data:
-            event_data["timestamp"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            # Ensure timestamp is set
+            if "timestamp" not in event_data:
+                event_data["timestamp"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-        # Serialize structured payload to JSON string
-        try:
-            json_payload = json.dumps(event_data, ensure_ascii=False)
-        except Exception:
-            json_payload = json.dumps(str(event_data), ensure_ascii=False)
+            # Serialize structured payload to JSON string
+            try:
+                json_payload = json.dumps(event_data, ensure_ascii=False)
+            except Exception:
+                json_payload = json.dumps(str(event_data), ensure_ascii=False)
 
-        extra = {
-            "request_id": req_id,
-            "symbol_tf": sym_tf
-        }
+            extra = {
+                "request_id": req_id,
+                "symbol_tf": sym_tf
+            }
 
-        # Select logging severity
-        if event_data.get("status") == "error":
-            level = max(level, logging.ERROR)
+            # Select logging severity
+            if event_data.get("status") == "error":
+                level = max(level, logging.ERROR)
 
-        self.logger.log(level, json_payload, extra=extra)
+            self.logger.log(level, json_payload, extra=extra)
 
     def flush(self) -> None:
-        """Flush log queues and underlying handlers"""
-        if self.use_queue and self.listener:
-            # Drain queue into handlers
-            while not self.log_queue.empty():
-                time.sleep(0.01)
-            time.sleep(0.05)
-        self.file_handler.flush()
-        self.console_handler.flush()
+        """Flush log queues and underlying handlers in a thread-safe manner"""
+        with self._emit_lock:
+            if self.use_queue and self.listener:
+                # Drain queue into handlers
+                while not self.log_queue.empty():
+                    time.sleep(0.01)
+                time.sleep(0.05)
+            self.file_handler.flush()
+            self.console_handler.flush()
 
     def shutdown(self) -> None:
-        """Stop background queue listener and close handlers"""
-        if self.use_queue and self.listener:
-            self.listener.stop()
-        self.file_handler.close()
-        self.console_handler.close()
+        """Stop background queue listener and close handlers safely"""
+        with self._emit_lock:
+            if self.use_queue and self.listener:
+                self.listener.stop()
+            self.file_handler.close()
+            self.console_handler.close()
 
 
 def get_audit_logger() -> AuditLogger:

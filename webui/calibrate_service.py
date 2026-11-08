@@ -15,11 +15,17 @@ from kronos.services.calibrate_service import (
     AdaptivePlan,
     determine_adaptive_calibration_plan,
     is_weekly_timeframe,
+    release_memory,
+    managed_calibration_memory,
+    manage_calibration_memory,
 )
 
 __all__ = [
     "AdaptivePlan",
     "determine_adaptive_calibration_plan",
     "is_weekly_timeframe",
+    "release_memory",
+    "managed_calibration_memory",
+    "manage_calibration_memory",
 ]
 

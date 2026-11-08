@@ -217,13 +217,16 @@ Nhằm đảm bảo TradingAgents và Telegram Bot xử lý lỗi chính xác th
 
 ## 8. Hệ Thống Audit Log & Diagnostic Tracing (Nhật Ký Kiểm Toán & Chẩn Đoán Ngoại Lệ)
 
-### 8.1. Cơ Chế Lưu Trữ & Xoay Vòng (Rotating File Policy)
+### 8.1. Cơ Chế Lưu Trữ & Xoay Vòng An Toàn Luồng (Thread-Safe Rotating File Policy)
 Hệ thống Audit Log được định tuyến ghi vào file:
 ```text
 logs/kronos_audit.log
 ```
-- **Giới hạn xoay vòng (Log Rotation):** `maxBytes = 10MB` (10,485,760 bytes), `backupCount = 5` phiên bản (`.1` đến `.5`), đảm bảo dung lượng lưu trữ trên đĩa luôn được kiểm soát chặt chẽ $\le 60\text{MB}$.
-- **Cơ chế Đệm Hàng đợi (Asynchronous Queue Buffering):** Sử dụng `QueueHandler` đưa các log record vào hàng đợi bộ nhớ `queue.Queue(-1)` ngay lập tức (thời gian đẩy vào hàng đợi $< 0.05\text{ms}$), sau đó luồng nền `QueueListener` chịu trách nhiệm xuất ra đĩa và console, loại bỏ hoàn toàn độ trễ I/O khỏi tiến trình xử lý request.
+- **Lớp Handler Xoay Vòng An Toàn Luồng (`ThreadSafeRotatingFileHandler`):**
+  * **Giới hạn xoay vòng nghiêm ngặt:** `maxBytes = 5MB` (5,242,880 bytes), `backupCount = 2` phiên bản (`.1` và `.2`), đảm bảo dung lượng lưu trữ trên đĩa luôn được kiểm soát chặt chẽ $\le 15\text{MB}$.
+  * **Chế độ Mở Trì Hoãn (`delay = True`):** File chỉ được tạo và mở khi phát sinh sự kiện log thực sự đầu tiên, tránh chiếm giữ file descriptor rỗng khi khởi động.
+  * **Đồng bộ hóa Luồng Tránh Xung Đột Windows (Anti-Locking with `threading.RLock`):** Bọc các thao tác `emit()` và `doRollover()` bằng khóa tái nhập reentrant lock. Trong quá trình xoay vòng file (`doRollover`), luồng ghi chủ động gọi `stream.flush()` và `stream.close()` trước khi đổi tên file, loại trừ triệt để lỗi xung đột file đang mở trên Windows (`[WinError 32] The process cannot access the file because it is being used by another process`).
+- **Cơ chế Đệm Hàng đợi Bất đồng bộ (Asynchronous Queue Buffering):** Sử dụng `QueueHandler` đưa các log record vào hàng đợi bộ nhớ `queue.Queue(-1)` ngay lập tức (thời gian đẩy vào hàng đợi $< 0.05\text{ms}$), sau đó luồng nền `QueueListener` chịu trách nhiệm xuất ra đĩa và console, loại bỏ hoàn toàn độ trễ I/O khỏi tiến trình xử lý request.
 
 ### 8.2. Định Dạng Chuẩn Hóa & Schema Dữ Liệu
 Mỗi dòng log tuân thủ cú pháp tiền tố định danh kết hợp với chuỗi JSON có cấu trúc:
@@ -372,6 +375,35 @@ Khi dữ liệu nến thực tế có các đoạn phẳng (flat data - giá kh�
       "message": "Hiệu chỉnh hoàn tất một phần do đạt ngưỡng thời gian tối đa 30s"
     }
     ```
+
+---
+
+## 10. Quản Trị Bộ Nhớ PyTorch & Cách Ly Biến Tensor Cục Bộ (Memory Management)
+
+Nhằm đảm bảo backend hoạt động liên tục trong môi trường production không bị tràn bộ nhớ (OOM) khi xử lý khối lượng lớn request đồng thời:
+
+### 10.1. Hàm Thu Gom Rác & Xả Cache (`release_memory`)
+Được triển khai trong [`kronos/services/forecast_service.py`](file:///d:/PROJECTS/Kronos/kronos/services/forecast_service.py) và [`kronos/services/calibrate_service.py`](file:///d:/PROJECTS/Kronos/kronos/services/calibrate_service.py):
+```python
+def release_memory() -> None:
+    """Chủ động thu dọn rác và xả bộ đệm CUDA cache"""
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+```
+
+### 10.2. Context Manager & Decorator An Toàn (`managed_inference_memory`)
+Mọi chu trình tính toán dự báo hoặc hiệu chỉnh đều được bao bọc trong khối bảo đảm `try...finally:`:
+- Dù thuật toán hoàn thành thành công hay bị ngắt bởi ngoại lệ / dữ liệu không hợp lệ, `release_memory()` luôn được bảo đảm gọi ở bước dọn dẹp cuối cùng.
+- Trong các vòng lặp trượt nhiều batch của `WalkForwardCalibrator`, các biến `batch_histories` và `batch_preds` được giải phóng bằng `del` ngay sau khi ghi nhận thống kê cửa sổ, sau đó kích hoạt `release_memory()` định kỳ sau từng batch.
+
+### 10.3. Nguyên Tắc Cách Ly Biến Tensor Cục Bộ
+- **Tuyệt đối không lưu giữ Tensor trong Global State:** Trừ bản thân kiến trúc mô hình `tfm` được nạp sẵn trong RAM khi khởi động, toàn bộ input tensor, patch embeddings, và intermediate logits của PyTorch chỉ tồn tại trong phạm vi hàm (local stack frame) và bị hủy ngay khi hàm trả về danh sách Python floats (`.tolist()`).
+
 
 
 

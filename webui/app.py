@@ -59,13 +59,15 @@ try:
     from kronos.services.calibrate_service import (
         determine_adaptive_calibration_plan,
         is_weekly_timeframe,
-        AdaptivePlan
+        AdaptivePlan,
+        release_memory
     )
 except ImportError:
     from webui.calibrate_service import (
         determine_adaptive_calibration_plan,
         is_weekly_timeframe,
-        AdaptivePlan
+        AdaptivePlan,
+        release_memory
     )
 
 try:
@@ -1467,6 +1469,8 @@ def predict():
         
     except Exception as e:
         return jsonify({'error': f'TimesFM prediction failed: {str(e)}'}), 500
+    finally:
+        release_memory()
 
 @app.route('/api/load-model', methods=['POST'])
 def load_model():
@@ -1667,15 +1671,18 @@ def execute_calibration_with_df(
         max_windows=win_cnt
     )
 
-    profile = calibrator.run(
-        batch_predictor_fn=timesfm_batch_predictor,
-        batch_size=10,
-        progress_callback=progress_callback,
-        tracer=tracer
-    )
-    saved_file = save_calibration_profile(profile, clean_sym, clean_tf, lb, hz, st, win_cnt)
-    profile['file_path'] = saved_file
-    return profile, saved_file
+    try:
+        profile = calibrator.run(
+            batch_predictor_fn=timesfm_batch_predictor,
+            batch_size=10,
+            progress_callback=progress_callback,
+            tracer=tracer
+        )
+        saved_file = save_calibration_profile(profile, clean_sym, clean_tf, lb, hz, st, win_cnt)
+        profile['file_path'] = saved_file
+        return profile, saved_file
+    finally:
+        release_memory()
 
 
 def execute_calibration(
@@ -1781,6 +1788,8 @@ def _run_calibration_thread_with_df(df, symbol, timeframe, lookback, horizon, st
             calibration_state['is_running'] = False
             calibration_state['error'] = str(e)
             calibration_state['message'] = f"Lỗi hiệu chỉnh: {str(e)}"
+    finally:
+        release_memory()
 
 
 @app.route('/api/calibrate/check', methods=['POST'])
@@ -2107,6 +2116,8 @@ def run_calibration():
             "suggestion": diag["suggestion"],
             "request_id": tracer.request_id
         }), 500
+    finally:
+        release_memory()
 
 
 @app.route('/api/calibrate/status', methods=['GET'])
@@ -2437,6 +2448,8 @@ def forecast_signal():
             'suggestion': diag["suggestion"],
             'request_id': tracer.request_id
         }), 500
+    finally:
+        release_memory()
 
 if __name__ == '__main__':
     print("Starting TimesFM Web UI...")
