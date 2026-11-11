@@ -131,6 +131,18 @@ Tài liệu neo giữ trạng thái hệ thống, lịch sử giải quyết l�
        * `test_memory_management_and_cleanup`: Kiểm tra `release_memory()` và signal metrics.
      - Toàn bộ test suite dự án đạt **53/53 tests PASS 100%**.
 
+### 2.7. [x] Vô hiệu hóa Auto-Browser & Cấu hình use_reloader=False cho Flask Server (Port 7070)
+- **Hiện tượng:** Khi chạy server qua `webui/run.py` hoặc `webui/app.py`, lệnh `webbrowser.open` tự động bật tab trình duyệt mới mỗi khi server khởi động. Đồng thời cờ `debug=True` mặc định kích hoạt Werkzeug reloader (`use_reloader=True`), liên tục theo dõi các file trong workspace. Khi người dùng hoặc agent chỉnh sửa code bên ngoài (như trong `TradingAgents`), server Kronos bị reload và kích hoạt mở tab trình duyệt liên tục.
+- **Giải pháp triển khai:**
+  1. Trong [`webui/run.py`](file:///d:/PROJECTS/Kronos/webui/run.py):
+     - Vô hiệu hóa lệnh `webbrowser.open('http://localhost:7070')` và `time.sleep(2)`.
+     - Chuyển `FLASK_ENV` sang `production`.
+     - Cấu hình `app.run(debug=debug_mode, use_reloader=False, host='0.0.0.0', port=7070)` với `debug_mode` mặc định `False`.
+  2. Trong [`webui/app.py`](file:///d:/PROJECTS/Kronos/webui/app.py):
+     - Cấu hình `app.run(debug=debug_mode, use_reloader=False, host='0.0.0.0', port=7070)`.
+     - Đảm bảo TimesFM 2.0 (500M) được pre-load an toàn ngay khi khởi động mà không phụ thuộc vào tiến trình reloader con (`WERKZEUG_RUN_MAIN`).
+  3. Kiểm tra kiểm thử: Toàn bộ suite test kiểm thử vẫn duy trì trạng thái **100% PASS**.
+
 ---
 
 ## 3. Kế hoạch Phát triển Tiếp theo (Backend TO-DO List)

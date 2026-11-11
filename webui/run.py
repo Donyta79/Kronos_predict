@@ -65,7 +65,7 @@ def main():
     
     # Set environment variables
     os.environ['FLASK_APP'] = 'app.py'
-    os.environ['FLASK_ENV'] = 'development'
+    os.environ['FLASK_ENV'] = 'production'
     
     # Start server
     try:
@@ -74,12 +74,12 @@ def main():
         print(f"🌐 Access URL: http://localhost:7070")
         print("💡 Tip: Press Ctrl+C to stop server")
         
-        # Auto-open browser
-        time.sleep(2)
-        webbrowser.open('http://localhost:7070')
+        # Auto-open browser is disabled to prevent opening new tabs on server start/restart
+        # webbrowser.open('http://localhost:7070')
         
-        # Start Flask application
-        app.run(debug=True, host='0.0.0.0', port=7070)
+        # Start Flask application with use_reloader=False to prevent continuous reloading when editing external files
+        debug_mode = os.environ.get("FLASK_DEBUG", "0").lower() in ("1", "true", "yes")
+        app.run(debug=debug_mode, use_reloader=False, host='0.0.0.0', port=7070)
         
     except Exception as e:
         print(f"❌ Startup failed: {e}")

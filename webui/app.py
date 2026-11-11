@@ -2455,15 +2455,13 @@ if __name__ == '__main__':
     print("Starting TimesFM Web UI...")
     print(f"Model availability: {TIMESFM_AVAILABLE}")
     if TIMESFM_AVAILABLE:
-        # Pre-load TimesFM model when reloader is ready or in single-process mode
-        if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
-            try:
-                ensure_timesfm_loaded()
-            except Exception as e:
-                print(f"Initial model loading error: {e}")
-        else:
-            print("Tip: You can load Google TimesFM model through /api/load-model endpoint")
+        try:
+            ensure_timesfm_loaded()
+        except Exception as e:
+            print(f"Initial model loading error: {e}")
     else:
         print("Tip: Please install timesfm package")
     
-    app.run(debug=True, host='0.0.0.0', port=7070)
+    # Run server without reloader to prevent continuous reloading and browser tab popups
+    debug_mode = os.environ.get("FLASK_DEBUG", "0").lower() in ("1", "true", "yes")
+    app.run(debug=debug_mode, use_reloader=False, host='0.0.0.0', port=7070)
