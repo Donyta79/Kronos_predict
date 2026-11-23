@@ -8,6 +8,7 @@ import os
 import re
 import time
 import threading
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple, NamedTuple, Any, List
 import pandas as pd
 import numpy as np
@@ -179,7 +180,19 @@ def clean_ticker_for_yfinance(symbol: str) -> str:
     if '.' in s:
         s = s.replace('.', '-')
 
-    return s.upper()
+    s_clean = s.upper()
+    if s_clean in ("XAUUSD", "GOLD"):
+        return "GC=F"
+    if s_clean in ("XAGUSD", "SILVER"):
+        return "SI=F"
+    if s_clean in ("BTCUSD", "BTCUSDT"):
+        return "BTC-USD"
+    if s_clean in ("ETHUSD", "ETHUSDT"):
+        return "ETH-USD"
+    if len(s_clean) == 6 and any(s_clean.endswith(fx) or s_clean.startswith(fx) for fx in ("USD", "JPY", "GBP", "EUR", "AUD", "CAD", "CHF", "NZD")):
+        return f"{s_clean}=X"
+
+    return s_clean
 
 
 def get_yfinance_period(interval: str, n_bars: int) -> str:
@@ -244,22 +257,25 @@ def _get_mt5_candidate_symbols(symbol: str) -> List[str]:
         base_sym = clean_sym
 
     # Strip any existing suffixes to get true base name
-    for suf in ['.us', '.US', '.raw', '.RAW', '.pro', '.PRO', '_i', '_I', 'm', '+', 'c']:
+    for suf in ['.us', '.US', '.raw', '.RAW', '.pro', '.PRO', '_i', '_I', 'm', '+', 'c', '.ecn', '.std', '.a', '.r']:
         if base_sym.endswith(suf):
             base_sym = base_sym[:-len(suf)]
             break
 
     candidates = [
         clean_sym,
+        f"{base_sym}.raw",
+        f"{base_sym}m",
+        f"{base_sym}.a",
+        f"{base_sym}.ecn",
+        f"{base_sym}.r",
+        f"{base_sym}.pro",
+        f"{base_sym}+",
         f"#{base_sym}",
         f"{base_sym}.us",
         f"{base_sym}.US",
-        f"{base_sym}m",
         f"{base_sym}_i",
         base_sym,
-        f"{base_sym}.raw",
-        f"{base_sym}.pro",
-        f"{base_sym}+"
     ]
 
     seen = set()
@@ -278,6 +294,8 @@ def fetch_mt5_candles(
 ) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
     """
     Attempts to fetch candlestick data from MetaTrader 5 using candidate prefixes/suffixes.
+    Uses deep server synchronization via copy_rates_range (10y W1, 5y D1, 5y H1) with 3x retry (0.5s),
+    and automatic D1 -> W1 weekly resampling fallback if W1 history < 100 bars while D1 >= 500 bars.
     Returns (DataFrame, matched_symbol) or (None, None).
     """
     if not MT5_AVAILABLE:
@@ -290,58 +308,172 @@ def fetch_mt5_candles(
     candidates = _get_mt5_candidate_symbols(symbol)
     needed_count = max(10, int(n_bars))
 
+    clean_sym = symbol.strip()
+    base_sym = clean_sym[1:] if clean_sym.startswith('#') else clean_sym
+    for suf in ['.us', '.US', '.raw', '.RAW', '.pro', '.PRO', '_i', '_I', 'm', '+', 'c', '.ecn', '.std', '.a', '.r']:
+        if base_sym.endswith(suf):
+            base_sym = base_sym[:-len(suf)]
+            break
+
     with _mt5_lock:
+        matched_name = None
         for cand in candidates:
             info = mt5.symbol_info(cand)
             if info is None:
                 info = mt5.symbol_info(cand.upper())
             if info is not None:
                 matched_name = info.name
-                mt5.symbol_select(matched_name, True)
-                rates = mt5.copy_rates_from_pos(matched_name, tf_enum, 0, needed_count)
-                
-                # Retry if broker delay
-                if rates is None or len(rates) < min(100, needed_count):
-                    for _ in range(2):
-                        time.sleep(0.3)
-                        new_rates = mt5.copy_rates_from_pos(matched_name, tf_enum, 0, needed_count)
-                        if new_rates is not None:
-                            rates = new_rates
-                            if len(rates) >= min(100, needed_count):
-                                break
+                break
 
-                if rates is not None and len(rates) >= min(100, needed_count):
-                    df = pd.DataFrame(rates)
-                    df['time'] = pd.to_datetime(df['time'], unit='s')
-                    
-                    if 'tick_volume' in df.columns:
-                        df['volume'] = df['tick_volume']
-                    elif 'real_volume' in df.columns:
-                        df['volume'] = df['real_volume']
+        # Fallback to catalog symbols_get for broker suffixes (.raw, m, .a, etc.)
+        if matched_name is None:
+            try:
+                symbols = mt5.symbols_get(f"*{base_sym}*")
+                if symbols:
+                    chosen = None
+                    for s_obj in symbols:
+                        s_name = getattr(s_obj, "name", "")
+                        if s_name.upper() == base_sym.upper() or s_name.upper().startswith(base_sym.upper()):
+                            chosen = s_name
+                            break
+                    if chosen is None:
+                        chosen = getattr(symbols[0], "name", "")
+                    matched_name = chosen
+            except Exception:
+                pass
+
+        if matched_name is None:
+            return None, None
+
+        mt5.symbol_select(matched_name, True)
+
+        # Deep multi-year server sync bounds
+        utc_to = datetime.now(timezone.utc) + timedelta(days=1)
+        if canonical_tf in ('W1', '1W'):
+            utc_from = utc_to - timedelta(days=365 * 10)  # 10 years ~520 weeks
+        elif canonical_tf in ('D1', '1D'):
+            utc_from = utc_to - timedelta(days=365 * 5)   # 5 years ~1,300 days
+        elif canonical_tf in ('H1', '1H'):
+            utc_from = utc_to - timedelta(days=365 * 5)   # 5 years ~31,000 hours
+        else:
+            utc_from = utc_to - timedelta(days=365 * 2)
+
+        # Target bar threshold based on timeframe
+        if canonical_tf in ('W1', '1W'):
+            min_target_bars = min(520, needed_count)
+        elif canonical_tf in ('D1', '1D'):
+            min_target_bars = min(1200, needed_count)
+        else:
+            min_target_bars = min(100, needed_count)
+
+        rates = None
+        if hasattr(mt5, "copy_rates_range"):
+            try:
+                rates = mt5.copy_rates_range(matched_name, tf_enum, utc_from, utc_to)
+            except Exception:
+                pass
+
+        # Retry up to 3 times with 0.5s sleep if broker synchronization delay occurs
+        if rates is None or len(rates) < min_target_bars:
+            for _ in range(3):
+                time.sleep(0.5)
+                try:
+                    if hasattr(mt5, "copy_rates_range"):
+                        new_rates = mt5.copy_rates_range(matched_name, tf_enum, utc_from, utc_to)
                     else:
-                        df['volume'] = 0
+                        new_rates = None
+                    if new_rates is None or len(new_rates) < min_target_bars:
+                        new_rates = mt5.copy_rates_from_pos(matched_name, tf_enum, 0, needed_count)
+                    if new_rates is not None and len(new_rates) > 0:
+                        rates = new_rates
+                        if len(rates) >= min_target_bars:
+                            break
+                except Exception:
+                    pass
 
-                    if 'tick_volume' not in df.columns:
+        # Pos fallback
+        if (rates is None or len(rates) < min(50, needed_count)) and hasattr(mt5, "copy_rates_from_pos"):
+            try:
+                fallback_rates = mt5.copy_rates_from_pos(matched_name, tf_enum, 0, needed_count)
+                if fallback_rates is not None and len(fallback_rates) > 0:
+                    rates = fallback_rates
+            except Exception:
+                pass
+
+        # D1 -> W1 Weekly Resampling Fallback: If W1 < min_target_bars while D1 >= 500 bars
+        if canonical_tf in ('W1', '1W') and (rates is None or len(rates) < min_target_bars):
+            try:
+                d1_from = utc_to - timedelta(days=365 * 10)
+                d1_rates = mt5.copy_rates_range(matched_name, mt5.TIMEFRAME_D1, d1_from, utc_to)
+                if d1_rates is None or len(d1_rates) < 500:
+                    for _ in range(2):
+                        time.sleep(0.5)
+                        d1_rates = mt5.copy_rates_range(matched_name, mt5.TIMEFRAME_D1, d1_from, utc_to)
+                        if d1_rates is not None and len(d1_rates) >= 500:
+                            break
+                if d1_rates is not None and len(d1_rates) >= 500:
+                    df_d1 = pd.DataFrame(d1_rates)
+                    df_d1['time'] = pd.to_datetime(df_d1['time'], unit='s')
+                    df_d1.set_index('time', inplace=True)
+                    resampled = df_d1.resample('W-FRI').agg({
+                        'open': 'first',
+                        'high': 'max',
+                        'low': 'min',
+                        'close': 'last',
+                        'tick_volume': 'sum' if 'tick_volume' in df_d1.columns else 'first',
+                        'real_volume': 'sum' if 'real_volume' in df_d1.columns else 'first',
+                    }).dropna(subset=['open', 'high', 'low', 'close']).reset_index()
+                    if len(resampled) >= 100:
+                        df = resampled
+                        if 'tick_volume' in df.columns:
+                            df['volume'] = df['tick_volume']
+                        elif 'real_volume' in df.columns:
+                            df['volume'] = df['real_volume']
+                        else:
+                            df['volume'] = 0
                         df['tick_volume'] = df['volume']
+                        for col in ['open', 'high', 'low', 'close', 'volume', 'tick_volume']:
+                            if col in df.columns:
+                                df[col] = pd.to_numeric(df[col], errors='coerce')
+                        df = df.dropna(subset=['open', 'high', 'low', 'close'])
+                        df = df.sort_values('time').drop_duplicates(subset=['time']).reset_index(drop=True)
+                        df['timestamps'] = df['time']
+                        return df, matched_name
+            except Exception:
+                pass
 
-                    for col in ['open', 'high', 'low', 'close', 'volume', 'tick_volume']:
-                        if col in df.columns:
-                            df[col] = pd.to_numeric(df[col], errors='coerce')
+        if rates is not None and len(rates) >= min(10, needed_count):
+            df = pd.DataFrame(rates)
+            df['time'] = pd.to_datetime(df['time'], unit='s')
+            
+            if 'tick_volume' in df.columns:
+                df['volume'] = df['tick_volume']
+            elif 'real_volume' in df.columns:
+                df['volume'] = df['real_volume']
+            else:
+                df['volume'] = 0
 
-                    df = df.dropna(subset=['open', 'high', 'low', 'close'])
-                    df = df.sort_values('time').drop_duplicates(subset=['time']).reset_index(drop=True)
-                    df['timestamps'] = df['time']
+            if 'tick_volume' not in df.columns:
+                df['tick_volume'] = df['volume']
 
-                    # Save cache
-                    try:
-                        data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
-                        os.makedirs(data_dir, exist_ok=True)
-                        csv_path = os.path.join(data_dir, f"{matched_name}_{canonical_tf}_{len(df)}.csv")
-                        df[['time', 'open', 'high', 'low', 'close', 'volume']].to_csv(csv_path, index=False)
-                    except Exception:
-                        pass
+            for col in ['open', 'high', 'low', 'close', 'volume', 'tick_volume']:
+                if col in df.columns:
+                    df[col] = pd.to_numeric(df[col], errors='coerce')
 
-                    return df, matched_name
+            df = df.dropna(subset=['open', 'high', 'low', 'close'])
+            df = df.sort_values('time').drop_duplicates(subset=['time']).reset_index(drop=True)
+            df['timestamps'] = df['time']
+
+            # Save cache
+            try:
+                data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
+                os.makedirs(data_dir, exist_ok=True)
+                csv_path = os.path.join(data_dir, f"{matched_name}_{canonical_tf}_{len(df)}.csv")
+                df[['time', 'open', 'high', 'low', 'close', 'volume']].to_csv(csv_path, index=False)
+            except Exception:
+                pass
+
+            return df, matched_name
 
     return None, None
 
@@ -436,9 +568,10 @@ def fetch_candles(
     Unified dual-source candlestick fetcher for Kronos.
     
     Pipeline Steps:
-      BƯỚC 1: Heuristic symbol inspection (detects US stocks, broker formatting).
-      BƯỚC 2: Search on MT5 with broker prefixes/suffixes [symbol, f"#{symbol}", f"{symbol}.us", f"{symbol}m", f"{symbol}_i"].
-              If found and provides >= 100 candles -> uses MT5.
+      BƯỚC 1: Heuristic symbol inspection (detects US stocks vs. Forex / Commodities).
+              US Stocks (AAPL, NVDA, TSLA, etc.) ALWAYS prioritize real stock exchange feed (Yahoo Finance).
+      BƯỚC 2: Search on MT5 with broker prefixes/suffixes [symbol, f"{symbol}.raw", f"{symbol}m", f"{symbol}.a", etc.].
+              If found and provides >= 100 candles -> uses MT5 for Forex & Commodities.
       BƯỚC 3 (REAL DATA FALLBACK): If MT5 returns None, empty, or < 100 candles ->
               automatically switches to Yahoo Finance (yfinance) for real market OHLCV.
       BƯỚC 4: Fallback to local cached data CSV files if offline.
@@ -446,12 +579,19 @@ def fetch_candles(
     canonical_tf, _ = normalize_timeframe(timeframe)
     raw_sym = symbol.strip()
 
-    # BƯỚC 2: Check MetaTrader 5 first
+    # BƯỚC 1: US Stocks ALWAYS prioritize real stock exchange feed (Yahoo Finance)
+    if is_likely_us_stock(raw_sym):
+        yf_df, yf_ticker = fetch_yfinance_candles(raw_sym, canonical_tf, n_bars)
+        if yf_df is not None and len(yf_df) >= 32:
+            return CandleFetchResult(df=yf_df, symbol=yf_ticker, source='yfinance')
+
+    # BƯỚC 2: Check MetaTrader 5 (Primary for Forex & Commodities)
     mt5_df, matched_mt5_sym = fetch_mt5_candles(raw_sym, canonical_tf, n_bars)
-    if mt5_df is not None and len(mt5_df) >= min(100, n_bars):
+    min_mt5_ok = min(520, n_bars) if canonical_tf in ('W1', '1W') else min(100, n_bars)
+    if mt5_df is not None and len(mt5_df) >= min_mt5_ok:
         return CandleFetchResult(df=mt5_df, symbol=matched_mt5_sym or raw_sym, source='mt5')
 
-    # BƯỚC 3 (FALLBACK SANG REAL DATA): Yahoo Finance
+    # BƯỚC 3 (FALLBACK SANG REAL DATA): Yahoo Finance for Forex / Commodities if MT5 fails
     yf_df, yf_ticker = fetch_yfinance_candles(raw_sym, canonical_tf, n_bars)
     if yf_df is not None and len(yf_df) >= 32:
         return CandleFetchResult(df=yf_df, symbol=yf_ticker, source='yfinance')

@@ -1,0 +1,1 @@
+powershell -ExecutionPolicy Bypass -File " D:\PROJECTS\Kronos\Run_Kronos.ps1"

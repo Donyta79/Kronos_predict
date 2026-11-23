@@ -602,7 +602,17 @@ def find_metadata_profile(
     if not search_dirs:
         search_dirs = [profiles_dir, legacy_dir]
 
-    # 1. Exact match check if parameters provided
+    # 1. Load latest alias in data/profiles/ if present
+    latest_alias = os.path.join(profiles_dir, f"calib_{clean_sym}_{clean_tf}_latest.json")
+    latest_profile: Optional[Dict[str, Any]] = None
+    if os.path.isfile(latest_alias):
+        try:
+            with open(latest_alias, 'r', encoding='utf-8') as f:
+                latest_profile = json.load(f)
+        except Exception:
+            latest_profile = None
+
+    # 2. Exact match check if parameters provided
     if lookback and horizon and step_size and max_windows:
         exact_fname = get_metadata_profile_filename(clean_sym, clean_tf, int(lookback), int(horizon), int(step_size), int(max_windows))
         for d in search_dirs:
@@ -610,18 +620,16 @@ def find_metadata_profile(
             if os.path.isfile(exact_path):
                 try:
                     with open(exact_path, 'r', encoding='utf-8') as f:
-                        return json.load(f), exact_path
+                        exact_profile = json.load(f)
+                    # If latest profile is newer than exact profile, prefer latest
+                    if latest_profile and str(latest_profile.get("calibrated_at", "")) > str(exact_profile.get("calibrated_at", "")):
+                        return latest_profile, latest_alias
+                    return exact_profile, exact_path
                 except Exception as e:
                     print(f"[Calibration] Warning reading {exact_path}: {e}")
 
-    # 2. Check latest alias in data/profiles/
-    latest_alias = os.path.join(profiles_dir, f"calib_{clean_sym}_{clean_tf}_latest.json")
-    if os.path.isfile(latest_alias):
-        try:
-            with open(latest_alias, 'r', encoding='utf-8') as f:
-                return json.load(f), latest_alias
-        except Exception:
-            pass
+    if latest_profile:
+        return latest_profile, latest_alias
 
     # 3. Search for any profile matching calib_{clean_sym}_{clean_tf}_*.json, pick newest
     if os.path.isdir(profiles_dir):
